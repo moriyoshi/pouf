@@ -1,0 +1,26 @@
+load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
+
+package(default_visibility = ["//visibility:public"])
+
+go_library(
+    name = "pouf_e2e_lib",
+    srcs = ["main.go"],
+    importpath = "pouf/cmd/pouf-e2e",
+    deps = [
+        "//internal/clikit",
+        "//internal/e2e",
+        "@com_github_alecthomas_kong//:kong",
+    ],
+)
+
+go_binary(
+    name = "pouf-e2e",
+    embed = [":pouf_e2e_lib"],
+)
+
+go_test(
+    name = "pouf_e2e_test",
+    srcs = ["main_test.go"],
+    embed = [":pouf_e2e_lib"],
+    deps = ["//internal/e2e"],
+)

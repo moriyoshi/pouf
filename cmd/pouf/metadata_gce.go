@@ -16,6 +16,7 @@ import (
 	"pouf/internal/cliconfig"
 	"pouf/internal/provider/ec2"
 	"pouf/internal/provider/gce"
+	"pouf/internal/vmcli"
 )
 
 // metadataGCECmd is "pouf metadata gce".
@@ -141,22 +142,7 @@ func (w *lockedWriter) Write(p []byte) (int, error) {
 	return w.writer.Write(p)
 }
 
-func loadStartupScript(cfg *gce.Config, path string) error {
-	data, err := readSmallFile(path, gce.MaxStartupScriptBytes)
-	if err != nil {
-		return err
-	}
-	if cfg.Initial.InstanceAttributes == nil {
-		cfg.Initial.InstanceAttributes = map[string]*string{}
-	}
-	if _, exists := cfg.Initial.InstanceAttributes["startup-script"]; exists {
-		return errors.New("--startup-script conflicts with startup-script in --gce-metadata")
-	}
-	value := string(data)
-	cfg.Initial.InstanceAttributes["startup-script"] = &value
-	_, err = gce.StartupScript(*cfg)
-	return err
-}
+func loadStartupScript(cfg *gce.Config, path string) error { return vmcli.LoadStartupScript(cfg, path) }
 
 // metadataGCE parses and runs "pouf metadata gce" arguments.
 func metadataGCE(ctx context.Context, args []string, out, stderr io.Writer) error {

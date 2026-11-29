@@ -21,6 +21,7 @@ import (
 	"pouf/internal/network"
 	"pouf/internal/qemu"
 	"pouf/internal/report"
+	"pouf/internal/vmcli"
 )
 
 const maxClusterInstances = 64
@@ -155,14 +156,14 @@ func prepareInstancesConfig(spec *clusterSpec, stderr io.Writer, base cliconfig.
 		if inv == nil {
 			return nil, fmt.Errorf("instance %q: help is not available in a cluster spec", in.Name)
 		}
-		cfg := inv.opts.Config
+		cfg := inv.Opts.Config
 		if cfg.Network != "overlay" || cfg.Overlay != spec.Overlay {
 			return nil, fmt.Errorf("instance %q: --network is set by the cluster to overlay:%s and cannot be overridden", in.Name, spec.Overlay)
 		}
 		if cfg.InstanceName != in.Name {
 			return nil, fmt.Errorf("instance %q: --instance-name is set by the cluster and cannot be overridden", in.Name)
 		}
-		if inv.opts.OutputRoot != output {
+		if inv.Opts.OutputRoot != output {
 			return nil, fmt.Errorf("instance %q: --output is set by the cluster to %s and cannot be overridden", in.Name, output)
 		}
 		if cfg.Metadata != spec.Provider {
@@ -177,10 +178,8 @@ func prepareInstancesConfig(spec *clusterSpec, stderr io.Writer, base cliconfig.
 // public it creates <report_dir>/egress.jsonl, shared by all instances; the
 // caller closes the returned file once the fabric is closed.
 func clusterFabricConfig(spec *clusterSpec, provider string) (network.FabricConfig, *os.File, error) {
-	cfg := network.FabricConfig{
-		Name: spec.Overlay, Provider: provider, MTU: spec.MTU,
-		Metadata: spec.Provider != "none", WireServer: spec.Provider == "azure", HostPlugin: spec.Provider == "azure",
-	}
+	cfg := vmcli.OverlayFabricConfig(spec.Overlay, spec.Provider, spec.MTU, nil)
+	cfg.Provider = provider
 	egress, err := egressOptions(spec.Egress, spec.EgressAllow, spec.EgressDNS)
 	if err != nil || egress == nil {
 		return cfg, nil, err
@@ -360,13 +359,13 @@ func cluster(ctx context.Context, f *clusterCmd, out, stderr io.Writer) error {
 	var wg sync.WaitGroup
 	for i, inv := range invs {
 		name := spec.Instances[i].Name
-		inv.opts.AttachNetwork = attacher
+		inv.Opts.AttachNetwork = attacher
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			var stdout bytes.Buffer
 			errw := &prefixWriter{mu: &mu, dst: stderr, prefix: "[" + name + "] "}
-			rep, runErr := inv.execute(ctx, &stdout, errw)
+			rep, runErr := inv.Execute(ctx, &stdout, errw)
 			errw.flush()
 			if stdout.Len() > 0 {
 				if werr := os.WriteFile(filepath.Join(spec.ReportDir, name+".json"), stdout.Bytes(), 0o644); werr != nil {

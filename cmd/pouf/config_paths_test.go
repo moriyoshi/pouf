@@ -40,7 +40,7 @@ func TestConfigEgressAllowListFromTOML(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := inv.opts.Config
+	cfg := inv.Opts.Config
 	if cfg.Egress != "public" || !reflect.DeepEqual(cfg.EgressAllow, []string{"10.1.0.0/16", "192.168.7.0/24"}) || !reflect.DeepEqual(cfg.EgressDNS, []string{"9.9.9.9"}) {
 		t.Fatalf("%+v", cfg)
 	}
@@ -153,10 +153,10 @@ egress-trace = "trace.jsonl"
 	if err != nil {
 		t.Fatal(err)
 	}
-	if inv.opts.OutputRoot != filepath.Join(sub, "out") {
-		t.Errorf("output root %q", inv.opts.OutputRoot)
+	if inv.Opts.OutputRoot != filepath.Join(sub, "out") {
+		t.Errorf("output root %q", inv.Opts.OutputRoot)
 	}
-	opts := inv.opts.Invocation.Options
+	opts := inv.Opts.Invocation.Options
 	if opts["user-data"] != ud || opts["ssh-key"] != key || opts["output"] != filepath.Join(sub, "out") {
 		t.Errorf("invocation options %v", opts)
 	}
@@ -170,8 +170,8 @@ func TestConfigCommandLinePathsStayRelativeToCwd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if inv.opts.OutputRoot != "cli-out" {
-		t.Errorf("command-line output rewritten to %q", inv.opts.OutputRoot)
+	if inv.Opts.OutputRoot != "cli-out" {
+		t.Errorf("command-line output rewritten to %q", inv.Opts.OutputRoot)
 	}
 	// config show carries no command-line values, but the flag wins in a parse.
 	_, err = parseCheck(t, "--config", f, "--expect-serial", "x", "--user-data", "rel-ud")

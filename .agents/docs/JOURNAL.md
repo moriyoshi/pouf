@@ -1153,3 +1153,29 @@ Still not shown in a guest:
 - `--egress-allow`;
 - the `pouf network up --egress` daemon path;
 - KVM, GCE and Azure.
+
+## 2026-11-29 — E2E harness step 1 (Starlark scenarios, hold mode)
+
+* Added `qemu.RunOptions.Hold` (hold mode): called after provisioning verification and `AssertCommands`, with the verified SSH session open; recorded as the required check `held-session`. Implemented through a new `verify.Options.OnVerified` hook (final boot only, so `--verify-reboot` holds after the reboot). Tests cover validation, the hook ordering and outcome recording over an in-process SSH server; the full `Run` flow with Hold still needs a guest (not exercised here).
+* Moved the `pouf run|check` grammar and validation to `internal/vmcli`; `cmd/pouf` and `cluster` use it. A standalone parser (partial schema) lets other binaries reuse profiles and config files.
+* Added `internal/e2e` (Starlark harness, preflight, runner), `cmd/pouf-e2e`, `e2e/scenarios/smoke.star` and `docs/E2E.md`. Log-tail helpers moved to the leaf package `internal/e2e/artifacts` (the qemu tests cannot import `internal/e2e`, which imports `internal/qemu`). No guest was booted for any of these tests; `smoke.star` is unrun.
+
+### Starlark harness first real run
+
+`pouf-e2e e2e/scenarios/smoke.star` passed in 63 s.
+
+- **Guest:** Debian 12 ARM64 (`/tmp/puffy-debian12-arm64.qcow2`), TCG,
+  EC2 metadata.
+- **Preflight:** qemu-system-aarch64, qemu-img and the AAVMF code and vars
+  files were all ok.
+- **First real-guest evidence for hold mode:** the guest became ready at
+  `10.0.2.15`. `vm.sh("uname -m")` returned `aarch64`, and
+  `cloud-init status --wait` reported done over the held SSH session.
+- **Report:** `ssh-key-delivery`, `cloud-init`, `held-session` and
+  `source-unchanged` all passed.
+- **Artifacts:** `.agents-workspace/tmp/e2e/smoke-20261129T120008Z/`.
+- **Not yet exercised:**
+  - overlays and multiple VMs from Starlark;
+  - reboot-mode hold;
+  - egress scenarios;
+  - x86-64.

@@ -99,7 +99,9 @@ func Verify(ctx context.Context, opts Options) (Result, error) {
 	first.RebootGuestAgentEvidence = second.GuestAgentEvidence
 	first.RebootStartupScriptEvidence = second.StartupScriptEvidence
 	for _, check := range second.Checks {
-		check.Name = "reboot-" + check.Name
+		if opts.OnVerifiedCheck == "" || check.Name != opts.OnVerifiedCheck {
+			check.Name = "reboot-" + check.Name
+		}
 		first.Checks = append(first.Checks, check)
 	}
 	if second.GuestAgentEvidence != nil {

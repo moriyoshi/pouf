@@ -8,8 +8,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -24,6 +22,7 @@ import (
 	"pouf/internal/msvmx64"
 	"pouf/internal/provider/ec2"
 	"pouf/internal/qemu"
+	"pouf/internal/vmcli"
 )
 
 func main() {
@@ -102,7 +101,7 @@ func newParser(root any, out, stderr io.Writer, name string, opts ...kong.Option
 }
 
 func baseOptions(name string, opts []kong.Option) []kong.Option {
-	return append([]kong.Option{kong.Name(name), kong.Vars{"arch": runtime.GOARCH, "version": "pouf dev"}}, opts...)
+	return vmcli.BaseOptions(name, opts)
 }
 
 // configUserDir locates the user configuration directory. Tests replace it.
@@ -328,59 +327,14 @@ func (c *metadataEC2Cmd) Run(e *env) error {
 	return serveMetadataFixture(e.ctx, c.Listen, "EC2", handler, e.out)
 }
 
-func readSmallFile(path string, limit int64) ([]byte, error) {
-	file, err := os.Open(filepath.Clean(path))
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, limit+1))
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(data)) > limit {
-		return nil, fmt.Errorf("%s exceeds %d bytes", path, limit)
-	}
-	return data, nil
-}
-func printJSON(w io.Writer, value any) error {
-	encoder := json.NewEncoder(w)
-	encoder.SetIndent("", "  ")
-	return encoder.Encode(value)
-}
+func readSmallFile(path string, limit int64) ([]byte, error) { return vmcli.ReadSmallFile(path, limit) }
+
+func printJSON(w io.Writer, value any) error { return vmcli.PrintJSON(w, value) }
 
 func loadMetadataFiles(cfg *ec2.Config, userData, key string) error {
-	var err error
-	if userData != "" {
-		cfg.UserData, err = readSmallFile(userData, 16*1024*1024)
-		if err != nil {
-			return err
-		}
-	}
-	if key != "" {
-		data, err := readSmallFile(key, 64*1024)
-		if err != nil {
-			return err
-		}
-		cfg.PublicKey = strings.TrimSpace(string(data))
-		if !strings.HasPrefix(cfg.PublicKey, "ssh-") && !strings.HasPrefix(cfg.PublicKey, "ecdsa-") {
-			return errors.New("--ssh-key must contain an SSH public key, not a private key")
-		}
-	}
-
-	return nil
+	return vmcli.LoadMetadataFiles(cfg, userData, key)
 }
 
 func makeSerialSteps(triggers, inputs []string) ([]qemu.SerialStep, error) {
-	if len(triggers) != len(inputs) || len(triggers) > 16 {
-		return nil, errors.New("serial-send and serial-send-after must have matching counts of at most 16")
-	}
-	steps := make([]qemu.SerialStep, len(triggers))
-	for i := range triggers {
-		if len(triggers[i]) == 0 || len(inputs[i]) == 0 || len(triggers[i]) > 4096 || len(inputs[i]) > 4096 {
-			return nil, errors.New("serial-send and serial-send-after entries must be nonempty and at most 4096 bytes")
-		}
-		steps[i] = qemu.SerialStep{Trigger: triggers[i], Input: inputs[i]}
-	}
-	return steps, nil
+	return vmcli.MakeSerialSteps(triggers, inputs)
 }

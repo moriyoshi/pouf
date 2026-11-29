@@ -89,13 +89,22 @@ type RunOptions struct {
 	SerialSend          string
 	SerialSteps         []SerialStep
 	AssertCommands      []string
-	onMonitorReady      func(context.Context, *QMP, string)
-	onSerialInputReady  func(io.Writer)
-	onARP               func(network.ARPEvent)
-	onEBSCommand        func(byte, uint32, uint64)
-	onEBSIOComplete     func(uint16, byte, uint32, uint64, uint16)
-	onGVNICTX           func(uint32)
-	onVerifiedSSH       func(context.Context, *ssh.Client)
+	// Hold, if set, is called once provisioning verification (and any
+	// AssertCommands) has fully passed, while the guest is running and the
+	// verified SSH session is open. The guest is shut down after Hold
+	// returns. A nil result records a passed required "held-session" check;
+	// an error records it as failed and Run returns the error; cancellation
+	// of ctx makes the run inconclusive. Hold requires a verification mode
+	// and cannot be combined with reprovisioning. With --verify-reboot it
+	// runs after the reboot. Hold must honor ctx.
+	Hold               func(ctx context.Context, g HeldGuest) error
+	onMonitorReady     func(context.Context, *QMP, string)
+	onSerialInputReady func(io.Writer)
+	onARP              func(network.ARPEvent)
+	onEBSCommand       func(byte, uint32, uint64)
+	onEBSIOComplete    func(uint16, byte, uint32, uint64, uint16)
+	onGVNICTX          func(uint32)
+	onVerifiedSSH      func(context.Context, *ssh.Client)
 	// testEndpointErrors stands in for an independent device endpoint's
 	// error channel in fake-QEMU tests.
 	testEndpointErrors <-chan error
@@ -138,6 +147,9 @@ func Run(ctx context.Context, opts RunOptions) (*report.Report, error) {
 	}
 	if !cfg.VerifyReprovisioning && (opts.ReprovisionUserData != nil || len(opts.ReprovisionCommands) > 0) {
 		return nil, errors.New("reprovisioning data and assertions require --verify-reprovisioning")
+	}
+	if err := validateHold(opts, cfg); err != nil {
+		return nil, err
 	}
 	var startupDigest string
 	if cfg.VerifyStartupScript {
@@ -1115,6 +1127,10 @@ func execute(ctx context.Context, opts RunOptions, cfg Config, r *report.Report)
 	}
 	var verified <-chan verificationResult
 	if cfg.VerificationEnabled() {
+		if opts.Hold != nil {
+			verificationOptions.OnVerified = holdVerified(opts.Hold, r.Directory, r.Network)
+			verificationOptions.OnVerifiedCheck = HoldCheck
+		}
 		verifyCtx, stop := context.WithCancel(ctx)
 		completed := make(chan struct{})
 		results := make(chan verificationResult, 1)

@@ -22,22 +22,22 @@ func TestKongRunBindsConfig(t *testing.T) {
 	inv := mustParse(t, "run", "--arch", "amd64", "--boot=bios", "--accel", "tcg", "--memory", "2048", "--cpus=4",
 		"--timeout", "90s", "--output", "/out", "--ssh-port", "2222", "--network-mtu", "1400",
 		"--qemu-binary=/usr/bin/qemu", "disk.raw")
-	cfg := inv.opts.Config
+	cfg := inv.Opts.Config
 	if cfg.Arch != "amd64" || cfg.Boot != "bios" || cfg.Accel != "tcg" || cfg.MemoryMiB != 2048 || cfg.CPUs != 4 ||
 		cfg.SSHPort != 2222 || cfg.NetworkMTU != 1400 || cfg.QEMUBinary != "/usr/bin/qemu" || cfg.Network != "isolated" {
 		t.Fatalf("config %+v", cfg)
 	}
-	if inv.timeout != 90*time.Second || inv.opts.OutputRoot != "/out" || inv.image != "disk.raw" {
+	if inv.Timeout != 90*time.Second || inv.Opts.OutputRoot != "/out" || inv.Image != "disk.raw" {
 		t.Fatalf("invocation %+v", inv)
 	}
 }
 
 func TestKongDefaults(t *testing.T) {
 	inv := mustParse(t, "run", "--arch", "amd64", "disk.raw")
-	if inv.timeout != time.Minute || inv.opts.OutputRoot != ".pouf/runs" || inv.opts.Config.MemoryMiB != 1024 || inv.opts.Config.CPUs != 2 {
+	if inv.Timeout != time.Minute || inv.Opts.OutputRoot != ".pouf/runs" || inv.Opts.Config.MemoryMiB != 1024 || inv.Opts.Config.CPUs != 2 {
 		t.Fatalf("defaults %+v", inv)
 	}
-	if !inv.opts.Metadata.RequireToken {
+	if !inv.Opts.Metadata.RequireToken {
 		t.Fatal("require-token must default to true")
 	}
 }
@@ -48,13 +48,13 @@ func TestKongRequireTokenBool(t *testing.T) {
 		want bool
 	}{{"--require-token=false", false}, {"--require-token=true", true}, {"--require-token", true}} {
 		inv := mustParse(t, "run", "--arch", "amd64", tc.arg, "disk.raw")
-		if inv.opts.Metadata.RequireToken != tc.want {
-			t.Errorf("%s: got %v", tc.arg, inv.opts.Metadata.RequireToken)
+		if inv.Opts.Metadata.RequireToken != tc.want {
+			t.Errorf("%s: got %v", tc.arg, inv.Opts.Metadata.RequireToken)
 		}
 	}
 	inv := mustParse(t, "run", "--arch", "amd64", "--require-token=false", "--ssh", "--verify-guest-network", "--expect-serial", "x", "disk.raw")
-	if inv.opts.Metadata.RequireToken || !inv.opts.Config.SSH || !inv.opts.Config.VerifyGuestNetwork {
-		t.Fatalf("bool flags %+v", inv.opts)
+	if inv.Opts.Metadata.RequireToken || !inv.Opts.Config.SSH || !inv.Opts.Config.VerifyGuestNetwork {
+		t.Fatalf("bool flags %+v", inv.Opts)
 	}
 }
 
@@ -64,10 +64,10 @@ func TestKongRepeatableFlagsAreVerbatim(t *testing.T) {
 		"--serial-send-after", "login: ", "--serial-send", "root,\"quoted\" \r",
 		"--serial-send-after", "Password", "--serial-send", "-leading,dash",
 		"disk.raw")
-	if want := []string{"echo a,b", `printf "x y"`}; !reflect.DeepEqual(inv.opts.AssertCommands, want) {
-		t.Fatalf("assert commands %q", inv.opts.AssertCommands)
+	if want := []string{"echo a,b", `printf "x y"`}; !reflect.DeepEqual(inv.Opts.AssertCommands, want) {
+		t.Fatalf("assert commands %q", inv.Opts.AssertCommands)
 	}
-	steps := inv.opts.SerialSteps
+	steps := inv.Opts.SerialSteps
 	if len(steps) != 2 || steps[0].Trigger != "login: " || steps[0].Input != "root,\"quoted\" \r" || steps[1].Trigger != "Password" || steps[1].Input != "-leading,dash" {
 		t.Fatalf("serial steps %q", steps)
 	}
@@ -76,8 +76,8 @@ func TestKongRepeatableFlagsAreVerbatim(t *testing.T) {
 func TestKongReprovisionFlags(t *testing.T) {
 	inv := mustParse(t, "check", "--arch", "amd64", "--profile", "ec2", "--verify-reprovisioning", "--ssh-user", "u",
 		"--assert-reprovision-command", "a,b", "--assert-reprovision-command", "c", "disk.raw")
-	if want := []string{"a,b", "c"}; !reflect.DeepEqual(inv.opts.ReprovisionCommands, want) {
-		t.Fatalf("reprovision commands %q", inv.opts.ReprovisionCommands)
+	if want := []string{"a,b", "c"}; !reflect.DeepEqual(inv.Opts.ReprovisionCommands, want) {
+		t.Fatalf("reprovision commands %q", inv.Opts.ReprovisionCommands)
 	}
 }
 
@@ -90,7 +90,7 @@ func TestKongEmptyAssertionRejected(t *testing.T) {
 
 func TestKongOverlayNetwork(t *testing.T) {
 	inv := mustParse(t, "check", "--arch", "amd64", "--network", "overlay:lab", "--instance-name", "web", "--expect-serial", "ok", "disk.raw")
-	cfg := inv.opts.Config
+	cfg := inv.Opts.Config
 	if cfg.Network != "overlay" || cfg.Overlay != "lab" || cfg.InstanceName != "web" {
 		t.Fatalf("overlay config %+v", cfg)
 	}
@@ -98,7 +98,7 @@ func TestKongOverlayNetwork(t *testing.T) {
 
 func TestKongExpectSerialAndPositional(t *testing.T) {
 	inv := mustParse(t, "check", "--arch", "amd64", "--expect-serial", `ready,\d+`, "/path/with,comma.raw")
-	if inv.opts.ExpectSerial == nil || !inv.opts.ExpectSerial.MatchString("ready,42") || inv.image != "/path/with,comma.raw" {
+	if inv.Opts.ExpectSerial == nil || !inv.Opts.ExpectSerial.MatchString("ready,42") || inv.Image != "/path/with,comma.raw" {
 		t.Fatalf("expect/image %+v", inv)
 	}
 	if _, err := parseVMArgs("check", []string{"--expect-serial", "x", "a.raw", "b.raw"}, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "usage: pouf check") {

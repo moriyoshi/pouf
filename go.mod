@@ -16,6 +16,8 @@ require (
 	go.yaml.in/yaml/v3 v3.0.4
 )
 
+require go.starlark.net v0.0.0-20261021141710-4f4267fb140d
+
 require (
 	github.com/google/btree v1.1.2 // indirect
 	github.com/josharian/native v1.1.0 // indirect

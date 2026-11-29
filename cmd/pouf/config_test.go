@@ -79,7 +79,7 @@ cpus = 9
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := inv.opts.Config
+	cfg := inv.Opts.Config
 	if cfg.Accel != "tcg" { // [defaults] only
 		t.Errorf("accel = %q", cfg.Accel)
 	}
@@ -95,8 +95,8 @@ cpus = 9
 	if cfg.Boot != "bios" || cfg.Network != "isolated" { // untouched defaults
 		t.Errorf("boot = %q network = %q", cfg.Boot, cfg.Network)
 	}
-	if inv.opts.ExpectSerial == nil || inv.opts.ExpectSerial.String() != "login:" {
-		t.Errorf("expect-serial = %v", inv.opts.ExpectSerial)
+	if inv.Opts.ExpectSerial == nil || inv.Opts.ExpectSerial.String() != "login:" {
+		t.Errorf("expect-serial = %v", inv.Opts.ExpectSerial)
 	}
 
 	// The command line beats everything, including --profile selection.
@@ -104,7 +104,7 @@ cpus = 9
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg = inv.opts.Config
+	cfg = inv.Opts.Config
 	if cfg.CPUs != 6 || cfg.MemoryMiB != 512 || cfg.Profile != "gce" || cfg.SSHPort != 2202 {
 		t.Errorf("flags: cpus %d memory %d profile %q ssh-port %d", cfg.CPUs, cfg.MemoryMiB, cfg.Profile, cfg.SSHPort)
 	}
@@ -131,8 +131,8 @@ func TestConfigRepeatableListsAreReplacedNotMerged(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", s.name, err)
 		}
-		if !reflect.DeepEqual(inv.opts.AssertCommands, s.want) {
-			t.Errorf("%s: assert-command %q, want %q", s.name, inv.opts.AssertCommands, s.want)
+		if !reflect.DeepEqual(inv.Opts.AssertCommands, s.want) {
+			t.Errorf("%s: assert-command %q, want %q", s.name, inv.Opts.AssertCommands, s.want)
 		}
 	}
 }
@@ -187,12 +187,12 @@ func TestConfigUserFileAndNoUserConfig(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", xdg)
 	writeFile(t, xdg, "pouf/config.yaml", "defaults:\n  cpus: 7\n  expect-serial: ready\n")
 	inv, err := parseVMArgs("check", []string{"--arch", "amd64", "x.raw"}, io.Discard)
-	if err != nil || inv.opts.Config.CPUs != 7 {
+	if err != nil || inv.Opts.Config.CPUs != 7 {
 		t.Fatalf("user file: %v %+v", err, inv)
 	}
 	extra := writeFile(t, t.TempDir(), "x.json", `{"check":{"cpus":8}}`)
 	inv, err = parseVMArgs("check", []string{"--arch", "amd64", "--config", extra, "x.raw"}, io.Discard)
-	if err != nil || inv.opts.Config.CPUs != 8 {
+	if err != nil || inv.Opts.Config.CPUs != 8 {
 		t.Fatalf("--config must override the user file: %v", err)
 	}
 	if _, err = parseVMArgs("check", []string{"--arch", "amd64", "--no-user-config", "x.raw"}, io.Discard); err == nil {
@@ -340,7 +340,7 @@ memory = 2048
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		a, b := invs[0].opts, invs[1].opts
+		a, b := invs[0].Opts, invs[1].Opts
 		if a.Config.SSHUser != "debian" || a.Config.MemoryMiB != 2048 || a.Config.Profile != "ec2" || a.Config.InstanceName != "a" {
 			t.Errorf("%s: instance a config %+v", name, a.Config)
 		}
@@ -380,7 +380,7 @@ func TestReportInvocationRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rec := inv.opts.Invocation
+	rec := inv.Opts.Invocation
 	if rec == nil {
 		t.Fatal("no invocation")
 	}

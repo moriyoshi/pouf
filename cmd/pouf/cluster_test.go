@@ -82,8 +82,8 @@ func prepare(t *testing.T, provider, args string) error {
 	spec.Instances = []clusterInstance{{Name: "a", Args: list}}
 	invs, err := prepareInstances(spec, io.Discard)
 	if err == nil {
-		c := invs[0].opts.Config
-		if c.Network != "overlay" || c.Overlay != "lab" || c.InstanceName != "a" || invs[0].opts.OutputRoot != filepath.Join(spec.ReportDir, "a") {
+		c := invs[0].Opts.Config
+		if c.Network != "overlay" || c.Overlay != "lab" || c.InstanceName != "a" || invs[0].Opts.OutputRoot != filepath.Join(spec.ReportDir, "a") {
 			t.Fatalf("unexpected config %+v", c)
 		}
 	}

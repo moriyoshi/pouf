@@ -1,0 +1,15 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+package(default_visibility = ["//visibility:public"])
+
+go_library(
+    name = "artifacts",
+    srcs = ["artifacts.go"],
+    importpath = "pouf/internal/e2e/artifacts",
+)
+
+go_test(
+    name = "artifacts_test",
+    srcs = ["artifacts_test.go"],
+    embed = [":artifacts"],
+)

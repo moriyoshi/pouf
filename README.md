@@ -2186,6 +2186,39 @@ curl -fsS -H 'Metadata-Flavor: Google' \
 Only literal loopback bind addresses are accepted. This standalone process is
 separate from each run's guest-local metadata service.
 
+## End-to-end scenarios
+
+`pouf-e2e` runs Starlark scenarios (`e2e/scenarios/*.star`). A scenario
+defines guests with `vm()` and overlays with `overlay()`, boots them with
+`start()`, runs commands in the provisioned guests over SSH with `vm.sh()`,
+asserts on the results, and releases the guests with `stop()`. Guests stay up
+between `start()` and `stop()`, so scenarios can coordinate several VMs
+without guessing timings. Guests take the same arguments, profiles and
+config files as `pouf check`.
+
+```sh
+go build -o .agents-workspace/tmp/pouf-e2e ./cmd/pouf-e2e
+pouf-e2e --check e2e/scenarios/*.star       # resolve only, no QEMU
+pouf-e2e --preflight e2e/scenarios/*.star   # probe QEMU, qemu-img, firmware, KVM
+POUF_CLOUD_INIT_IMAGE=/path/to/genericcloud.qcow2 POUF_CLOUD_INIT_USER=debian \
+  pouf-e2e e2e/scenarios/smoke.star
+```
+
+- **Artifacts:** each scenario gets
+  `.pouf/e2e/<scenario>-<timestamp>/`, or `--artifacts DIR`. It holds the
+  scenario log, every VM's run directory and every overlay's snapshot and
+  egress trace. On failure the directory is kept, and the tails of the key
+  logs are printed. `--keep-artifacts` also keeps it on success.
+- **Skips:** a scenario skips itself with `require_env()` or `skip()`. Skips
+  are reported as skips, never as passes.
+- **Internet:** scenarios that enable public egress contact real networks.
+  They run only with `--allow-internet`, which preflight checks and the
+  harness enforces at run time.
+
+`smoke.star` has passed with Debian 12 ARM64 under TCG. Builtins, the VM
+lifecycle, preflight capabilities and how to add a builtin are in
+[docs/E2E.md](docs/E2E.md).
+
 ## Tests
 
 ```sh

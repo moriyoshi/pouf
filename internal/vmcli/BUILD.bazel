@@ -1,0 +1,28 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+package(default_visibility = ["//visibility:public"])
+
+go_library(
+    name = "vmcli",
+    srcs = ["vmcli.go"],
+    importpath = "pouf/internal/vmcli",
+    deps = [
+        "//internal/cliconfig",
+        "//internal/clikit",
+        "//internal/image",
+        "//internal/network",
+        "//internal/provider/azure",
+        "//internal/provider/ec2",
+        "//internal/provider/gce",
+        "//internal/qemu",
+        "//internal/report",
+        "@com_github_alecthomas_kong//:kong",
+    ],
+)
+
+go_test(
+    name = "vmcli_test",
+    srcs = ["vmcli_test.go"],
+    embed = [":vmcli"],
+    deps = ["//internal/cliconfig"],
+)

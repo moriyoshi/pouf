@@ -17,6 +17,7 @@ import (
 	"pouf/internal/network"
 	"pouf/internal/overlay"
 	"pouf/internal/qemu"
+	"pouf/internal/vmcli"
 )
 
 // networkBase locates the overlay runtime directories. Tests replace it.
@@ -52,16 +53,7 @@ type networkUpCmd struct {
 // returns the engine configuration. A nil configuration means denied. The
 // trace is attached by the caller.
 func egressOptions(mode string, allow, dns []string) (*network.EgressConfig, error) {
-	switch mode {
-	case "", "denied":
-		if len(allow) > 0 || len(dns) > 0 {
-			return nil, errors.New("--egress-allow and --egress-dns require --egress public")
-		}
-		return nil, nil
-	case "public":
-		return network.NewEgressConfig(allow, dns, nil)
-	}
-	return nil, fmt.Errorf("--egress must be denied or public, not %q", mode)
+	return vmcli.EgressOptions(mode, allow, dns)
 }
 
 func (c *networkUpCmd) Run(e *env) error {

@@ -21,14 +21,14 @@ func TestEgressFlagsReachQEMUConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := inv.opts.Config
+	cfg := inv.Opts.Config
 	if cfg.Egress != "public" || !reflect.DeepEqual(cfg.EgressAllow, []string{"10.1.0.0/16", "192.168.5.0/24"}) || !reflect.DeepEqual(cfg.EgressDNS, []string{"1.1.1.1", "9.9.9.9:5353"}) {
 		t.Fatalf("egress config %+v", cfg)
 	}
 	// The default is hermetic.
 	inv, err = parseCheck(t, "--expect-serial", "x")
-	if err != nil || inv.opts.Config.Egress != "" || inv.opts.Config.EgressEnabled() {
-		t.Fatalf("default egress: %v %+v", err, inv.opts.Config)
+	if err != nil || inv.Opts.Config.Egress != "" || inv.Opts.Config.EgressEnabled() {
+		t.Fatalf("default egress: %v %+v", err, inv.Opts.Config)
 	}
 }
 

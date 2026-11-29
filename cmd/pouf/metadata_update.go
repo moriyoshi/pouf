@@ -1,22 +1,16 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"time"
 
 	"pouf/internal/cliconfig"
 	"pouf/internal/provider/gce"
+	"pouf/internal/vmcli"
 )
 
-func loadMetadataUpdate(path string) (gce.Update, error) {
-	data, err := readSmallFile(path, gce.MaxUpdateBytes)
-	if err != nil {
-		return gce.Update{}, err
-	}
-	return gce.DecodeUpdate(bytes.NewReader(data))
-}
+func loadMetadataUpdate(path string) (gce.Update, error) { return vmcli.LoadMetadataUpdate(path) }
 
 // metadataUpdateCmd is "pouf metadata update".
 type metadataUpdateCmd struct {

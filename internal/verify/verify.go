@@ -59,6 +59,14 @@ type Options struct {
 	// OnAuthenticated runs after authentication and before cloud-init polling.
 	// It is used by integration diagnostics and must honor the supplied context.
 	OnAuthenticated func(context.Context, *ssh.Client)
+	// OnVerified runs once all provisioning checks and Commands of the final
+	// boot have passed, while the SSH client is still open. When the first
+	// boot is followed by a reboot (Reboot), only the post-reboot boot calls
+	// it. Its outcome is recorded as the required check named OnVerifiedCheck
+	// (never prefixed "reboot-"): passed for nil, inconclusive when ctx ended,
+	// failed otherwise; a failure fails verification.
+	OnVerified      func(context.Context, *ssh.Client) error
+	OnVerifiedCheck string
 }
 
 type Evidence struct {
@@ -296,6 +304,22 @@ func verifyBoot(ctx context.Context, opts Options) (result Result, err error) {
 			return result, err
 		}
 		result.add("azure-kvp-exchange", report.Passed, "Host set, enumerated and deleted a key, verified over SSH, and read a guest automatic-pool entry.")
+	}
+	if opts.OnVerified != nil && !opts.Reboot {
+		name := opts.OnVerifiedCheck
+		if name == "" {
+			name = "verified-hook"
+		}
+		hookErr := opts.OnVerified(ctx, client)
+		switch {
+		case ctx.Err() != nil:
+			result.add(name, report.Inconclusive, "Cancelled while the verified session was in use.")
+			return result, ctx.Err()
+		case hookErr != nil:
+			result.add(name, report.Failed, hookErr.Error())
+			return result, fmt.Errorf("%s: %w", name, hookErr)
+		}
+		result.add(name, report.Passed, "The verified guest session completed without error.")
 	}
 	if opts.VerifyVMBusHeartbeat {
 		evidence, checks, verifyErr := verifyVMBus(ctx, client, opts, bootID)
@@ -538,3 +562,23 @@ print(json.dumps({
 `
 
 var _ io.Writer = (*boundedBuffer)(nil)
+
+// ExecResult is the outcome of Exec.
+type ExecResult struct {
+	Stdout, Stderr []byte
+	// Truncated reports that an output stream exceeded its 256 KiB bound.
+	Truncated bool
+	// ExitStatus is the remote exit status, or -1 when the command did not
+	// complete normally (connection loss, cancellation); see Err.
+	ExitStatus int
+	// Err is nil for exit status 0, an *ssh.ExitError for a nonzero status,
+	// and the transport or context error otherwise.
+	Err error
+}
+
+// Exec runs cmd on an authenticated client and returns when it finishes or
+// ctx ends.
+func Exec(ctx context.Context, client *ssh.Client, cmd string) ExecResult {
+	run := runCommand(ctx, client, cmd)
+	return ExecResult{Stdout: run.stdout, Stderr: run.stderr, Truncated: run.truncated, ExitStatus: run.exitStatus(), Err: run.err}
+}

@@ -40,6 +40,7 @@ go_test(
         "egress_test.go",
         "config_test.go",
         "guest_diagnostics_test.go",
+        "hold_test.go",
         "overlay_test.go",
         "process_fence_test.go",
         "provider_capabilities_test.go",

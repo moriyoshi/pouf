@@ -1,0 +1,46 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+package(default_visibility = ["//visibility:public"])
+
+go_library(
+    name = "e2e",
+    srcs = [
+        "harness.go",
+        "overlay.go",
+        "preflight.go",
+        "runner.go",
+        "value.go",
+        "vm.go",
+    ],
+    importpath = "pouf/internal/e2e",
+    deps = [
+        "//internal/cliconfig",
+        "//internal/e2e/artifacts",
+        "//internal/image",
+        "//internal/network",
+        "//internal/qemu",
+        "//internal/report",
+        "//internal/vmcli",
+        "@net_starlark_go//starlark",
+        "@net_starlark_go//syntax",
+        "@org_golang_x_crypto//ssh",
+    ],
+)
+
+go_test(
+    name = "e2e_test",
+    srcs = [
+        "harness_test.go",
+        "preflight_test.go",
+        "vm_test.go",
+    ],
+    data = ["//e2e/scenarios"],
+    embed = [":e2e"],
+    deps = [
+        "//internal/image",
+        "//internal/network",
+        "//internal/qemu",
+        "//internal/report",
+        "@org_golang_x_crypto//ssh",
+    ],
+)
