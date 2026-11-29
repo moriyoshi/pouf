@@ -1,0 +1,10 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+package(default_visibility = ["//visibility:public"])
+
+go_library(
+    name = "report",
+    srcs = glob(["*.go"], exclude = ["*_test.go"]),
+    importpath = "pouf/internal/report",
+    deps = ["//internal/image", "//internal/network", "//internal/provider"],
+)

@@ -1,0 +1,33 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+package(default_visibility = ["//visibility:public"])
+
+go_library(
+    name = "msvm",
+    srcs = ["run_linux_arm64.go"],
+    importpath = "pouf/internal/hyperv/msvm",
+    target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:aarch64"],
+    deps = [
+        "//internal/hyperv/kvp",
+        "//internal/hyperv/netvsp",
+        "//internal/hyperv/shutdown",
+        "//internal/hyperv/storvsp",
+        "//internal/hyperv/synic",
+        "//internal/hyperv/timesync",
+        "//internal/hyperv/vmbus",
+        "//internal/image",
+        "//internal/network",
+        "//internal/provider/azure",
+        "//internal/report",
+        "//internal/verify",
+        "@org_golang_x_crypto//ssh",
+    ],
+)
+
+go_test(
+    name = "msvm_test",
+    srcs = ["run_linux_arm64_test.go"],
+    embed = [":msvm"],
+    target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:aarch64"],
+    deps = ["//internal/hyperv/synic", "//internal/provider/azure", "//internal/report", "//internal/verify"],
+)

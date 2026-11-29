@@ -1,0 +1,17 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+package(default_visibility = ["//visibility:public"])
+
+go_library(
+    name = "kvp",
+    srcs = ["device.go"],
+    importpath = "pouf/internal/hyperv/kvp",
+    deps = ["//internal/hyperv/vmbus"],
+)
+
+go_test(
+    name = "kvp_test",
+    srcs = ["device_test.go"],
+    embed = [":kvp"],
+    deps = ["//internal/hyperv/vmbus"],
+)

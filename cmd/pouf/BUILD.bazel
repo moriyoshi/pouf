@@ -1,0 +1,32 @@
+load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
+
+package(default_visibility = ["//visibility:public"])
+
+go_library(
+    name = "pouf_lib",
+    srcs = glob(["*.go"], exclude = ["*_test.go"]),
+    importpath = "pouf/cmd/pouf",
+    deps = [
+        "//internal/image",
+        "//internal/msvmcli",
+        "//internal/msvmx64",
+        "//internal/network",
+        "//internal/provider/azure",
+        "//internal/provider/ec2",
+        "//internal/provider/gce",
+        "//internal/qemu",
+    ],
+)
+
+go_binary(
+    name = "pouf",
+    embed = [":pouf_lib"],
+)
+
+go_test(
+    name = "pouf_test",
+    srcs = glob(["*_test.go"]),
+    data = ["//internal/msvmx64:testdata/efi_pci_nvme_probe.bin"],
+    embed = [":pouf_lib"],
+    deps = ["//internal/provider/gce", "//internal/testutil/efidisk"],
+)

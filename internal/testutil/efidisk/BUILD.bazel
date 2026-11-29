@@ -1,0 +1,9 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "efidisk",
+    srcs = ["disk.go"],
+    importpath = "pouf/internal/testutil/efidisk",
+    visibility = ["//visibility:public"],
+    deps = ["//internal/hyperv/vmbus"],
+)

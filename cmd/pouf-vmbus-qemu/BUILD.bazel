@@ -1,0 +1,109 @@
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
+load("@rules_go//go:def.bzl", "go_binary", "go_test")
+load(":cgo_header.bzl", "cgo_header")
+
+package(default_visibility = ["//visibility:public"])
+
+exports_files(["pouf_vmbus.h"])
+
+cc_library(
+    name = "public_abi",
+    hdrs = ["pouf_vmbus.h"],
+    includes = ["."],
+)
+
+go_binary(
+    name = "vmbus_archive",
+    srcs = [
+        "callbacks.c",
+        "firmware_x64.go",
+        "main.go",
+        "partition.go",
+        "partition_arm64.go",
+        "partition_disk.go",
+        "partition_kvp.go",
+        "partition_net.go",
+        "partition_pump.go",
+        "partition_x64.go",
+        "pouf_vmbus.h",
+        "storvsp.go",
+    ],
+    basename = "libpouf_vmbus",
+    cdeps = [":public_abi"],
+    cgo = True,
+    importpath = "pouf/cmd/pouf-vmbus-qemu",
+    linkmode = "c-archive",
+    out = "libpouf_vmbus.a",
+    pure = "off",
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [
+        "//internal/hyperv/kvp",
+        "//internal/hyperv/netvsp",
+        "//internal/hyperv/shutdown",
+        "//internal/hyperv/storvsp",
+        "//internal/hyperv/synic",
+        "//internal/hyperv/timesync",
+        "//internal/hyperv/vmbus",
+    ],
+)
+
+cgo_header(
+    name = "archive_header",
+    archive = ":vmbus_archive",
+)
+
+# Normalize the generated header's name and configuration for C consumers.
+genrule(
+    name = "export_header",
+    srcs = [":archive_header"],
+    outs = ["abi/libpouf_vmbus.h"],
+    cmd = 'cp "$(location :archive_header)" "$@"',
+)
+
+cc_library(
+    name = "archive_headers",
+    hdrs = [":export_header"],
+    includes = ["abi"],
+    deps = [":public_abi"],
+)
+
+# Link the real Bazel-built archive directly. No nested 'go build', host Go
+# module cache or network access is needed by this test.
+cc_test(
+    name = "abi_test",
+    size = "small",
+    srcs = [
+        "testdata/abi_harness.c",
+        "testdata/partition_harness.c",
+        "testdata/stor_harness.c",
+    ],
+    copts = ["-std=c11", "-Wall", "-Wextra", "-Werror"],
+    linkopts = ["-ldl", "-lm", "-pthread"],
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [":vmbus_archive", ":archive_headers"],
+)
+
+go_test(
+    name = "storage_pump_test",
+    size = "small",
+    srcs = ["storage_pump_test.go"],
+    data = ["//contrib/qemu:pouf-storvsp.c"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+go_test(
+    name = "build_tools_test",
+    size = "small",
+    srcs = ["build_tools_test.go"],
+    data = [
+        "//contrib/qemu:build.py",
+        "//contrib/qemu:build_test.py",
+        "//contrib/qemu:check-build.py",
+        "//contrib/qemu:plugin_build.py",
+        "//contrib/qemu/tcg:apply.py",
+        "//contrib/qemu/tcg:probe.py",
+        "//contrib/qemu/tcg:test_bootstrap.py",
+    ],
+    target_compatible_with = ["@platforms//os:linux"],
+)

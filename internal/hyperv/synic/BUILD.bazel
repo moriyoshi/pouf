@@ -1,0 +1,34 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+package(default_visibility = ["//visibility:public"])
+
+exports_files([
+    "msvm_x64_bootstrap/1024-q35-probe.bin",
+    "msvm_x64_bootstrap/2048-q35-probe.bin",
+    "msvm_x64_bootstrap/3072-q35-probe.bin",
+    "msvm_x64_bootstrap/4096-q35-probe.bin",
+    "msvm_x64_bootstrap/6144-q35-probe.bin",
+    "msvm_x64_bootstrap/8192-q35-probe.bin",
+])
+
+go_library(
+    name = "synic",
+    srcs = glob(["*.go"], exclude = ["*_test.go"]),
+    embedsrcs = glob(["msvm_x64_bootstrap/*.bin"]),
+    importpath = "pouf/internal/hyperv/synic",
+    deps = ["//internal/hyperv/vmbus"] + select({
+        "@platforms//os:linux": ["@org_golang_x_sys//unix"],
+        "//conditions:default": [],
+    }),
+)
+
+go_test(
+    name = "synic_test",
+    size = "small",
+    srcs = glob(["*_test.go"], exclude = ["kvm_msvm_network_linux_arm64_test.go"]),
+    embed = [":synic"],
+    deps = ["//internal/hyperv/storvsp", "//internal/hyperv/vmbus", "//internal/image"] + select({
+        "@platforms//os:linux": ["@org_golang_x_sys//unix"],
+        "//conditions:default": [],
+    }),
+)

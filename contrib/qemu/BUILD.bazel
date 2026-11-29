@@ -1,0 +1,123 @@
+load(":qemu.bzl", "qemu_build", "qemu_plugin_build")
+
+package(default_visibility = ["//visibility:public"])
+
+exports_files([
+    "build.py",
+    "build-nitro-uefi-chain.py",
+    "plugin_build.py",
+    "nitro-ebs.py",
+    "nitro-ipi-probe.S",
+    "nitro-bios-handoff.S",
+    "nitro-bios-irq-probe.S",
+    "nitro-lapic-probe.S",
+    "nitro-uefi-lapic.S",
+    "nitro-uefi-handoff.S",
+    "nitro-uefi-chain.S",
+    "nitro-uefi-return.S",
+    "pouf-ena.c",
+    "pouf-gve.c",
+    "test-pouf-gve.py",
+    "test-pouf-ena.py",
+    "test-nitro-ebs.py",
+    "test-nitro-ipi.py",
+    "test-nitro-bios-handoff.py",
+    "test-nitro-bios-irq.py",
+    "test-nitro-lapic.py",
+    "test-nitro-uefi-lapic.py",
+    "build_test.py",
+    "check-build.py",
+    "install.py",
+    "pouf-heartbeat.c",
+    "pouf-storvsp.c",
+])
+
+# Requires x86-64 GNU binutils on the action PATH (cross binutils on other
+# hosts). This unsigned image is an opt-in experiment; the runner stages it
+# only in a private image when explicitly requested.
+genrule(
+    name = "nitro_uefi_chainloader",
+    srcs = [
+        "build-nitro-uefi-chain.py",
+        "nitro-uefi-chain.S",
+        "nitro-uefi-handoff.S",
+    ],
+    outs = ["nitro-uefi-chain.efi"],
+    cmd = "python3 $(location :build-nitro-uefi-chain.py) $@",
+)
+
+# Isolated stock QEMU for the instruction-interception experiment. It does not
+# contain the provider devices or the existing experimental Hyper-V CPU shim.
+qemu_plugin_build(
+    name = "qemu_plugin_tcg",
+    exec_compatible_with = ["@platforms//os:linux"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+qemu_plugin_build(
+    name = "qemu_plugin_arm64_tcg",
+    guest_arch = "aarch64",
+    exec_compatible_with = ["@platforms//os:linux"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+qemu_build(
+    name = "qemu",
+    acceleration = "kvm",
+    archive = "//cmd/pouf-vmbus-qemu:vmbus_archive",
+    archive_header = "//cmd/pouf-vmbus-qemu:archive_header",
+    # The present SynIC bridge is native x86 KVM only.
+    exec_compatible_with = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
+    target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
+)
+
+qemu_build(
+    name = "qemu_tcg",
+    acceleration = "tcg",
+    exec_compatible_with = ["@platforms//os:linux"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+# Configure the real x86 QEMU source and compile both shims using the same Go
+# archive/header inputs as the native build. Works on an ARM64 build host.
+qemu_build(
+    name = "qemu_api_check",
+    acceleration = "tcg",
+    api_check = True,
+    archive = "//cmd/pouf-vmbus-qemu:vmbus_archive",
+    archive_header = "//cmd/pouf-vmbus-qemu:archive_header",
+    exec_compatible_with = ["@platforms//os:linux"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+# Opt-in CPU and software SynIC; production VMBus devices remain gated.
+qemu_build(
+    name = "qemu_hyperv_tcg",
+    acceleration = "tcg",
+    tcg_hyperv = True,
+    exec_compatible_with = ["@platforms//os:linux"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+
+# Experimental provider device bundle for x86-64 guests.
+qemu_build(
+    name = "qemu_nitro_tcg",
+    acceleration = "tcg",
+    nitro_ebs = True,
+    ena_archive = "//cmd/pouf-ena-qemu:ena_archive",
+    ena_archive_header = "//cmd/pouf-ena-qemu:archive_header",
+    exec_compatible_with = ["@platforms//os:linux"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+qemu_build(
+    name = "qemu_provider_arm64_tcg",
+    acceleration = "tcg",
+    nitro_ebs = True,
+    arm64 = True,
+    ena_archive = "//cmd/pouf-ena-qemu:ena_archive",
+    ena_archive_header = "//cmd/pouf-ena-qemu:archive_header",
+    exec_compatible_with = ["@platforms//os:linux"],
+    target_compatible_with = ["@platforms//os:linux"],
+)

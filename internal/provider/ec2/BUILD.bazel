@@ -1,0 +1,16 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+package(default_visibility = ["//visibility:public"])
+
+go_library(
+    name = "ec2",
+    srcs = glob(["*.go"], exclude = ["*_test.go"]),
+    importpath = "pouf/internal/provider/ec2",
+    deps = ["//internal/provider"],
+)
+
+go_test(
+    name = "ec2_test",
+    srcs = glob(["*_test.go"]),
+    embed = [":ec2"],
+)

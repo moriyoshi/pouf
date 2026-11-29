@@ -1,0 +1,821 @@
+# Pouf Development Journal
+
+This is the append-only, chronological log of findings, experiments, and
+review notes. Add new entries at the end as `## YYYY-MM-DD — <title>`; do not
+edit existing sections (the `reconcile-journal-ltm` skill is the sole
+exception).
+
+Every entry recorded up to 2026-11-29 has been consolidated into the topic
+documents under [LTM/](LTM/INDEX.md) and removed from this file; the record
+below maps each removed section to the documents that now hold it. New
+entries appended after the record await the next `good-sleep` pass.
+[README.md](../../README.md), the implementation, and the tests remain the
+source of truth for current options and restrictions.
+
+## LTM Consolidation Record
+
+On 2026-11-29 the journal was audited against `.agents/docs/LTM/` and
+`.agents/docs/TODO.md` (`reconcile-journal-ltm`). The 404 sections migrated
+from the former `PLAN.md` progress history (the status snapshot and
+implementation checklist, then every entry through "TCG guest boot matrix")
+had been distilled by the first `good-sleep` pass into 18 source topic
+documents. The audit checked that every section heading is cited in the
+"Sources" list of its topic documents, that about 94% of the distinctive
+tokens (test names, `POUF_*` variables, CLI options, hex values, source
+paths) occur in LTM or TODO, and sampled sections without such tokens by
+hand. The gaps it found were filled before the entries were removed: about 50
+specification and vendor references (now under "Specification and reference
+sources" in each topic document), the `--memory-mib` and `--bundle` options,
+and several opt-in test variables. The pre-reconciliation journal was backed up
+outside version control in
+`.agents-workspace/tmp/doc-reorg-backup/reconcile/JOURNAL.pre-reconcile.md`.
+
+Notes carried over from the `good-sleep` consolidation:
+
+- The migrated text of "Nitro ENA and GCE device milestones" and its "Azure
+  ARM64 firmware and Linux progress" subsection contained literal
+  "[The remainder of this excerpt was not captured.]" markers; that content was
+  already lost before migration, and some x86/NetBSD amd64 paragraphs were
+  filed under the ARM64 heading.
+- "Azure ARM64 repeated network-channel rebind" cited a GPADL deferred-teardown
+  change that no section described; it is recorded in
+  `LTM/development-history-synthesis.md` section 4 and
+  `TestAdapterDefersPinnedGPADLTeardownUntilDeliveryCapacity`.
+- README/journal discrepancies are tracked in `TODO.md`
+  (`gce-nvme-netbsd-second-boot-network`, `readme-ena-queue-pair-claim`).
+- Three earlier to-do items were closed or replaced during that pass: the TCG
+  VMBus guest-driver item (closed for single-vCPU x64 TCG), StorVSP
+  firmware/root boot (replaced by `storvsp-optical-media-change`), and TCG
+  Hyper-V CPU compatibility (replaced by `tcg-hyperv-production-frontend`).
+
+### Journal sections to LTM documents
+
+| Section | LTM Document |
+|---------|-------------|
+| Active AP during idle injection | `azure-x64-smp-investigation.md` |
+| Additional recovered historical excerpts | `vmbus-core-channel-lifetime-and-plugin.md`, `tcg-hyperv-cpu-synic-and-timers.md` |
+| AP real-mode CPUID and WRMSR continuations | `azure-x64-smp-investigation.md` |
+| AP real-mode GPE byte I/O continuation | `azure-x64-smp-investigation.md` |
+| AP real-mode GPE word I/O dispatch | `azure-x64-smp-investigation.md` |
+| AP real-mode RDMSR continuation | `azure-x64-smp-investigation.md` |
+| AP storage-notification observation | `azure-x64-smp-investigation.md` |
+| AP timer and interrupt refresh wakeups | `azure-x64-smp-investigation.md` |
+| AP-deferred BSP interrupt experiment | `azure-x64-smp-investigation.md` |
+| AP-delivered BSP MSI diagnostic | `azure-x64-smp-investigation.md` |
+| AP-delivery quiet-state observation | `azure-x64-smp-investigation.md` |
+| AP-hypercall-triggered pump diagnostic | `azure-x64-smp-investigation.md` |
+| ARM64 Azure diagnostic NetVSP | `azure-arm64-kvm-and-tcg.md`, `netvsp-rndis-synthetic-nic.md` |
+| ARM64 Azure diagnostic synthetic root boot | `azure-arm64-kvm-and-tcg.md` |
+| ARM64 Azure diagnostic VMBus and storage I/O | `azure-arm64-kvm-and-tcg.md`, `storvsp-synthetic-scsi-and-optical.md` |
+| ARM64 Azure frontend timer polling | `azure-arm64-kvm-and-tcg.md`, `tcg-hyperv-cpu-synic-and-timers.md` |
+| ARM64 Azure graceful shutdown | `hyperv-integration-services.md`, `azure-arm64-kvm-and-tcg.md` |
+| ARM64 console receive timeout | `azure-arm64-kvm-and-tcg.md` |
+| ARM64 diagnostic asynchronous network wake experiment | `azure-arm64-kvm-and-tcg.md`, `netvsp-rndis-synthetic-nic.md` |
+| ARM64 diagnostic pause and network-peer failure | `azure-arm64-kvm-and-tcg.md`, `netvsp-rndis-synthetic-nic.md` |
+| ARM64 diagnostic transmit backpressure and shutdown | `azure-arm64-kvm-and-tcg.md`, `netvsp-rndis-synthetic-nic.md` |
+| ARM64 EC2 and GCE TCG provider bundle | `provider-hardware-selection-and-boot-matrix.md` |
+| ARM64 EFI-only boot volume with synthetic root | `azure-arm64-kvm-and-tcg.md` |
+| ARM64 fast hypercall native interface | `azure-arm64-kvm-and-tcg.md` |
+| ARM64 guests with the independent Nitro endpoints | `nitro-ebs-nvme-device.md` |
+| ARM64 KVM content-swap alias guard | `azure-arm64-kvm-and-tcg.md` |
+| ARM64 KVM polling during frequent exits | `azure-arm64-kvm-and-tcg.md` |
+| ARM64 KVM SynIC backing implementation | `azure-arm64-kvm-and-tcg.md` |
+| ARM64 synthetic timer register calls | `azure-arm64-kvm-and-tcg.md`, `tcg-hyperv-cpu-synic-and-timers.md` |
+| ARM64 TCG guest memory and VMBus contact fixture | `azure-arm64-kvm-and-tcg.md` |
+| ARM64 TCG HVC diagnostic with a Linux guest | `azure-arm64-kvm-and-tcg.md` |
+| ARM64 TCG HVC instruction fixture | `azure-arm64-kvm-and-tcg.md` |
+| ARM64 TCG HVC privilege and PSCI controls | `azure-arm64-kvm-and-tcg.md` |
+| ARM64 TCG KVP set and guest readback | `hyperv-integration-services.md`, `azure-arm64-kvm-and-tcg.md` |
+| ARM64 TCG SMCCC discovery and guest driver probe | `azure-arm64-kvm-and-tcg.md` |
+| ARM64 TCG synthetic interrupt fixture | `azure-arm64-kvm-and-tcg.md` |
+| ARM64 TCG translated HVC fixture | `azure-arm64-kvm-and-tcg.md` |
+| ARM64 TCG VMBus ACPI installation | `azure-arm64-kvm-and-tcg.md` |
+| ARM64 TCG wake fast path | `azure-arm64-kvm-and-tcg.md` |
+| Authenticated GCE reboot verification | `provider-metadata-dns-and-provisioning.md` |
+| Automatic Azure ARM64 TCG EFI volume | `azure-arm64-kvm-and-tcg.md`, `runner-lifecycle-images-and-reporting.md` |
+| Automatic private Nitro UEFI staging | `nitro-lapic-handoff-and-uefi-chainloader.md` |
+| Azure ARM64 disposable resource disk | `storvsp-synthetic-scsi-and-optical.md` |
+| Azure ARM64 eight-vCPU runner | `azure-arm64-kvm-and-tcg.md` |
+| Azure ARM64 firmware and Linux progress | `azure-arm64-kvm-and-tcg.md` |
+| Azure ARM64 four-vCPU boot | `azure-arm64-kvm-and-tcg.md` |
+| Azure ARM64 KVM time synchronization | `hyperv-integration-services.md`, `azure-arm64-kvm-and-tcg.md` |
+| Azure ARM64 provider-hardware selection | `azure-arm64-kvm-and-tcg.md` |
+| Azure ARM64 repeated network-channel rebind | `vmbus-core-channel-lifetime-and-plugin.md`, `netvsp-rndis-synthetic-nic.md` |
+| Azure ARM64 serial matching and timer regression | `azure-arm64-kvm-and-tcg.md` |
+| Azure ARM64 shared network lease boundaries | `netvsp-rndis-synthetic-nic.md` |
+| Azure ARM64 source firmware and compatibility validation | `azure-arm64-kvm-and-tcg.md` |
+| Azure ARM64 TCG authenticated provisioning | `azure-arm64-kvm-and-tcg.md`, `provider-metadata-dns-and-provisioning.md` |
+| Azure ARM64 TCG runner integration | `azure-arm64-kvm-and-tcg.md` |
+| Azure cloud-init reboot verification | `provider-metadata-dns-and-provisioning.md` |
+| Azure fixed optical media control | `storvsp-synthetic-scsi-and-optical.md` |
+| Azure guest-memory short-read handling | `tcg-hyperv-cpu-synic-and-timers.md` |
+| Azure high-half hypercall mode recovery | `tcg-hyperv-cpu-synic-and-timers.md` |
+| Azure high-half hypercall-page aliases | `tcg-hyperv-cpu-synic-and-timers.md` |
+| Azure high-half supervisor CPUID aliases | `tcg-hyperv-cpu-synic-and-timers.md` |
+| Azure high-half supervisor MSR aliases | `tcg-hyperv-cpu-synic-and-timers.md` |
+| Azure high-half supervisor PM I/O aliases | `tcg-hyperv-cpu-synic-and-timers.md` |
+| Azure idle pump with a pending BSP interrupt | `azure-x64-smp-investigation.md` |
+| Azure IMDS 2025 version for the static subset | `provider-metadata-dns-and-provisioning.md` |
+| Azure IMDS version discovery | `provider-metadata-dns-and-provisioning.md` |
+| Azure mediated two-vCPU recheck | `tcg-dma-coherency-and-mediated-dma.md`, `azure-x64-smp-investigation.md` |
+| Azure mediated-write overlay reservation | `tcg-dma-coherency-and-mediated-dma.md` |
+| Azure network reads spanning channel reopen | `vmbus-core-channel-lifetime-and-plugin.md`, `netvsp-rndis-synthetic-nic.md` |
+| Azure NVMe accelerator model | `azure-x64-msvm-firmware-and-runner.md` |
+| Azure NVMe firmware compatibility reporting | `azure-x64-msvm-firmware-and-runner.md` |
+| Azure optical configuration query | `storvsp-synthetic-scsi-and-optical.md` |
+| Azure optical READ DISC INFORMATION | `storvsp-synthetic-scsi-and-optical.md` |
+| Azure optical READ TRACK INFORMATION | `storvsp-synthetic-scsi-and-optical.md` |
+| Azure optical session table of contents | `storvsp-synthetic-scsi-and-optical.md` |
+| Azure platform DNS endpoint | `provider-metadata-dns-and-provisioning.md` |
+| Azure post-serial guest network verification | `runner-lifecycle-images-and-reporting.md`, `netvsp-rndis-synthetic-nic.md` |
+| Azure qtest stream failure handling and bundle rebuild | `tcg-dma-coherency-and-mediated-dma.md`, `azure-x64-msvm-firmware-and-runner.md` |
+| Azure qtest transport prerequisite | `tcg-dma-coherency-and-mediated-dma.md` |
+| Azure receive filters and guest transmission | `netvsp-rndis-synthetic-nic.md` |
+| Azure resource-disk discard | `storvsp-synthetic-scsi-and-optical.md` |
+| Azure root-disk discard | `storvsp-synthetic-scsi-and-optical.md` |
+| Azure SMBIOS product version and KVP service | `hyperv-integration-services.md`, `provider-metadata-dns-and-provisioning.md` |
+| Azure SMP control with an NVMe root | `azure-x64-smp-investigation.md` |
+| Azure SMP NVMe control without NetVSP | `azure-x64-smp-investigation.md` |
+| Azure SMP storage ring observations | `azure-x64-smp-investigation.md` |
+| Azure StorVSP absent-LUN inquiry length | `storvsp-synthetic-scsi-and-optical.md` |
+| Azure StorVSP SCSI inquiry identity | `storvsp-synthetic-scsi-and-optical.md` |
+| Azure synthetic disk mode pages | `storvsp-synthetic-scsi-and-optical.md` |
+| Azure synthetic disk zero-length I/O | `storvsp-synthetic-scsi-and-optical.md` |
+| Azure synthetic network success counters | `netvsp-rndis-synthetic-nic.md` |
+| Azure synthetic storage multi-range UNMAP | `storvsp-synthetic-scsi-and-optical.md` |
+| Azure synthetic-disk informational exceptions | `storvsp-synthetic-scsi-and-optical.md` |
+| Azure worker channel shutdown ordering | `tcg-dma-coherency-and-mediated-dma.md`, `azure-x64-msvm-firmware-and-runner.md` |
+| Azure x64 ACPI power-management timer | `azure-x64-smp-investigation.md` |
+| Azure x64 AP hypercall pump request | `azure-x64-smp-investigation.md` |
+| Azure x64 concurrent network reopen diagnostic | `netvsp-rndis-synthetic-nic.md` |
+| Azure x64 diagnostic VP-assist pages | `azure-x64-smp-investigation.md`, `tcg-hyperv-cpu-synic-and-timers.md` |
+| Azure x64 direct MSI diagnostic | `vfio-user-transport-and-external-msi.md`, `azure-x64-smp-investigation.md` |
+| Azure x64 disposable resource disk | `storvsp-synthetic-scsi-and-optical.md` |
+| Azure x64 FAT32 EFI architecture advisory | `runner-lifecycle-images-and-reporting.md` |
+| Azure x64 firmware processor topology prerequisite | `azure-x64-smp-investigation.md` |
+| Azure x64 gated shared-RAM atomics | `azure-x64-smp-investigation.md` |
+| Azure x64 GPE register subset and storage trace | `azure-x64-smp-investigation.md` |
+| Azure x64 hypercall marker publication | `tcg-hyperv-cpu-synic-and-timers.md`, `azure-x64-smp-investigation.md` |
+| Azure x64 idle-injection correlation | `azure-x64-smp-investigation.md`, `nitro-lapic-handoff-and-uefi-chainloader.md`, `provider-hardware-selection-and-boot-matrix.md`, `runner-lifecycle-images-and-reporting.md` |
+| Azure x64 independent single-vCPU worker | `azure-x64-msvm-firmware-and-runner.md` |
+| Azure x64 interrupt and shared-memory investigation | `azure-x64-smp-investigation.md` |
+| Azure x64 KVP acknowledgement probe | `hyperv-integration-services.md` |
+| Azure x64 KVP offer | `hyperv-integration-services.md` |
+| Azure x64 Linux initramfs diagnostic | `azure-x64-smp-investigation.md` |
+| Azure x64 Linux secondary SynIC trace | `azure-x64-smp-investigation.md` |
+| Azure x64 Linux SMP fixture correction and controls | `azure-x64-smp-investigation.md` |
+| Azure x64 live boot correlation | `azure-x64-smp-investigation.md` |
+| Azure x64 network failure propagation | `runner-lifecycle-images-and-reporting.md`, `netvsp-rndis-synthetic-nic.md` |
+| Azure x64 overlay collision validation | `azure-x64-msvm-firmware-and-runner.md` |
+| Azure x64 OVF media and cloud-init | `provider-metadata-dns-and-provisioning.md`, `azure-x64-msvm-firmware-and-runner.md` |
+| Azure x64 pending-interrupt wakeup follow-up | `azure-x64-smp-investigation.md` |
+| Azure x64 runner failure reporting | `runner-lifecycle-images-and-reporting.md`, `azure-x64-msvm-firmware-and-runner.md` |
+| Azure x64 secondary CPUID handling | `azure-x64-smp-investigation.md` |
+| Azure x64 secondary interrupt retry notification | `azure-x64-smp-investigation.md` |
+| Azure x64 secondary pump recheck | `azure-x64-smp-investigation.md` |
+| Azure x64 secondary synthetic-timer forwarding | `azure-x64-smp-investigation.md` |
+| Azure x64 secondary-CPU interrupt and pumping controls | `azure-x64-smp-investigation.md` |
+| Azure x64 secondary-CPU reference-clock handling | `azure-x64-smp-investigation.md` |
+| Azure x64 secondary-processor hypercall probe | `azure-x64-smp-investigation.md` |
+| Azure x64 SMP control with verified amd64 image | `azure-x64-smp-investigation.md` |
+| Azure x64 StorVSP discard | `storvsp-synthetic-scsi-and-optical.md` |
+| Azure x64 synthetic NIC interface restart | `netvsp-rndis-synthetic-nic.md` |
+| Azure x64 synthetic OS-disk discard evidence | `storvsp-synthetic-scsi-and-optical.md` |
+| Azure x64 TCG artifact bundle | `azure-x64-msvm-firmware-and-runner.md` |
+| Azure x64 time synchronization | `hyperv-integration-services.md` |
+| Azure x64 timeout trace and two-vCPU follow-up | `azure-x64-smp-investigation.md` |
+| Azure x64 two-vCPU ACPI discovery experiment | `azure-x64-smp-investigation.md` |
+| Azure x64 two-vCPU firmware exploration | `azure-x64-smp-investigation.md` |
+| Azure x86 EFI boot-services handoff | `azure-x64-msvm-firmware-and-runner.md` |
+| Azure x86 firmware disk-image probe | `azure-x64-msvm-firmware-and-runner.md` |
+| Azure x86 firmware Hyper-V feature boundary | `azure-x64-msvm-firmware-and-runner.md` |
+| Azure x86 firmware memory-size control | `azure-x64-msvm-firmware-and-runner.md` |
+| Azure x86 firmware native service boundary | `azure-x64-msvm-firmware-and-runner.md` |
+| Azure x86 firmware StorVSP read under TCG | `azure-x64-msvm-firmware-and-runner.md` |
+| Azure x86 firmware timer expiration probe | `azure-x64-msvm-firmware-and-runner.md` |
+| Azure x86 firmware timer interrupt probe | `azure-x64-msvm-firmware-and-runner.md` |
+| Azure x86 MSVM firmware prerequisites | `azure-x64-msvm-firmware-and-runner.md` |
+| Azure x86 SEC firmware layout validation | `azure-x64-msvm-firmware-and-runner.md` |
+| Azure x86 SEC with preinitialized test MTRRs | `azure-x64-msvm-firmware-and-runner.md` |
+| Azure x86 TCG firmware-port instruction probe | `azure-x64-msvm-firmware-and-runner.md` |
+| Azure x86 TCG MSVM SEC handoff diagnostic | `azure-x64-msvm-firmware-and-runner.md` |
+| Bazel-built main CLI | `runner-lifecycle-images-and-reporting.md` |
+| Bazel-built x64 VMBus diagnostic plugin | `azure-x64-msvm-firmware-and-runner.md` |
+| Bounded 64-bit Nitro ICR experiment | `nitro-lapic-handoff-and-uefi-chainloader.md` |
+| Bounded AP-to-BSP idle wakeup | `azure-x64-smp-investigation.md` |
+| Bounded TCG idle-callback experiment | `tcg-hyperv-cpu-synic-and-timers.md` |
+| Chainloader-triggered Nitro APIC interception experiment | `nitro-lapic-handoff-and-uefi-chainloader.md` |
+| Combined Nitro EBS and ENA provisioning | `provider-metadata-dns-and-provisioning.md`, `nitro-ena-device.md`, `nitro-ebs-nvme-device.md` |
+| Complete plugin fatal messages | `vmbus-core-channel-lifetime-and-plugin.md` |
+| Complete supported GCE SCSI device identifiers | `gce-storage-identity-and-nvme.md` |
+| Concurrent EBS queue I/O | `nitro-ebs-nvme-device.md` |
+| Concurrent mediated DMA failure fence | `tcg-dma-coherency-and-mediated-dma.md` |
+| Configurable GCE Persistent Disk name | `gce-storage-identity-and-nvme.md`, `provider-metadata-dns-and-provisioning.md` |
+| Configurable Nitro EBS root volume ID | `nitro-ebs-nvme-device.md`, `provider-metadata-dns-and-provisioning.md` |
+| Controlled Nitro UEFI handoff policy | `nitro-lapic-handoff-and-uefi-chainloader.md` |
+| Copy-on-write preparation for raw Azure images | `runner-lifecycle-images-and-reporting.md` |
+| Correlated AP-deferred interrupt trace | `azure-x64-smp-investigation.md` |
+| Correlated no-device SMP interrupt trace | `azure-x64-smp-investigation.md` |
+| CPU-scaled independent gVNIC queues | `gce-gvnic-device.md` |
+| Current Azure guest recheck | `azure-x64-smp-investigation.md` |
+| Current GCE two-vCPU reboot recheck | `provider-hardware-selection-and-boot-matrix.md` |
+| Deadline-aware TCG diagnostic pump | `tcg-hyperv-cpu-synic-and-timers.md` |
+| Deferred external MSI acknowledgement | `vfio-user-transport-and-external-msi.md` |
+| Deferred synthetic-MSI experiment | `azure-x64-smp-investigation.md` |
+| Direct-buffer overlay alias guard | `vmbus-core-channel-lifetime-and-plugin.md` |
+| Disposable guest disk capacity | `runner-lifecycle-images-and-reporting.md`, `azure-x64-msvm-firmware-and-runner.md` |
+| Early Azure x64 image advisory | `runner-lifecycle-images-and-reporting.md` |
+| EBS firmware-slot log and ARM64 reboot | `nitro-ebs-nvme-device.md` |
+| EBS no-volatile-cache completion | `nitro-ebs-nvme-device.md` |
+| EBS shutdown and reprovisioning | `nitro-ebs-nvme-device.md`, `provider-metadata-dns-and-provisioning.md` |
+| EC2 and GCE UEFI provider boots | `provider-hardware-selection-and-boot-matrix.md` |
+| EC2 ENA eight-queue support | `nitro-ena-device.md` |
+| EC2 ENA jumbo MTU | `nitro-ena-device.md` |
+| EC2 link-local DNS endpoint | `provider-metadata-dns-and-provisioning.md` |
+| EC2 NetBSD serial-console test | `provider-hardware-selection-and-boot-matrix.md`, `runner-lifecycle-images-and-reporting.md` |
+| EC2/GCE shared DMA writer deadline | `tcg-dma-coherency-and-mediated-dma.md` |
+| EFI architecture diagnosis for Azure x64 | `runner-lifecycle-images-and-reporting.md`, `azure-x64-smp-investigation.md` |
+| EFI-only GPT validation | `azure-arm64-kvm-and-tcg.md` |
+| ENA admin queue alignment and smokedegg guest | `nitro-ena-device.md` |
+| ENA completion retry | `nitro-ena-device.md` |
+| ENA completion-ring placement | `nitro-ena-device.md` |
+| ENA ECN TCP segmentation | `nitro-ena-device.md` |
+| ENA mediated-DMA prerequisite | `tcg-dma-coherency-and-mediated-dma.md` |
+| ENA rejected-send retry | `nitro-ena-device.md` |
+| ENA transmit scheduling across queues | `nitro-ena-device.md` |
+| Experimental AP-side idle pump | `azure-x64-smp-investigation.md` |
+| Experimental authenticated Azure x64 provisioning verification | `provider-metadata-dns-and-provisioning.md`, `azure-x64-msvm-firmware-and-runner.md` |
+| Experimental Azure x64 serial command | `azure-x64-msvm-firmware-and-runner.md` |
+| Experimental GCE NVMe persistent disk | `gce-storage-identity-and-nvme.md`, `tcg-dma-coherency-and-mediated-dma.md` |
+| Experimental PCI root alongside VMBus | `azure-x64-msvm-firmware-and-runner.md` |
+| Experimental shared-memory VMBus bulk I/O | `vmbus-core-channel-lifetime-and-plugin.md` |
+| Experimental UEFI ExitBootServices wrapper | `nitro-lapic-handoff-and-uefi-chainloader.md` |
+| Explicit legacy GCE networking with provider hardware | `gce-gvnic-device.md`, `provider-hardware-selection-and-boot-matrix.md` |
+| Explicit vfio-user interrupt masks | `vfio-user-transport-and-external-msi.md` |
+| External idle-wake experiment | `azure-x64-smp-investigation.md` |
+| External interrupt delivery with verified amd64 guest | `azure-x64-smp-investigation.md` |
+| External MSI reassertion diagnostic | `azure-x64-smp-investigation.md` |
+| External MSI request publication | `vfio-user-transport-and-external-msi.md` |
+| External PCI transport feasibility under TCG | `vfio-user-transport-and-external-msi.md` |
+| External programmable MSI endpoint | `vfio-user-transport-and-external-msi.md` |
+| First provider milestone | `runner-lifecycle-images-and-reporting.md` |
+| Fixed MSI-X routes for the private worker | `vfio-user-transport-and-external-msi.md` |
+| Four-GiB Azure x64 TCG memory | `azure-x64-msvm-firmware-and-runner.md` |
+| Four-vCPU ARM64 Nitro guest checks | `nitro-ebs-nvme-device.md`, `provider-hardware-selection-and-boot-matrix.md` |
+| GCE cached-image reprovisioning | `provider-metadata-dns-and-provisioning.md` |
+| GCE guest gVNIC binding diagnostic | `gce-gvnic-device.md` |
+| GCE gVNIC page-list guest coverage | `gce-gvnic-device.md` |
+| GCE metadata-address DNS | `provider-metadata-dns-and-provisioning.md` |
+| GCE SCSI names through 63 characters | `gce-storage-identity-and-nvme.md` |
+| GCE startup-script verification across reboot | `provider-metadata-dns-and-provisioning.md` |
+| Generic-device two-vCPU control | `azure-x64-smp-investigation.md` |
+| Go vfio-user connection | `vfio-user-transport-and-external-msi.md`, `nitro-ena-device.md`, `nitro-ebs-nvme-device.md` |
+| Go-bridged interleaved interrupt control | `azure-x64-smp-investigation.md` |
+| GPADL and overlay alias guard | `vmbus-core-channel-lifetime-and-plugin.md` |
+| Guest synthetic-timer capability diagnostic | `azure-x64-smp-investigation.md` |
+| Guest task dump during the Azure x64 SMP stall | `azure-x64-smp-investigation.md` |
+| Guest track-request trace | `storvsp-synthetic-scsi-and-optical.md` |
+| Guest-gated deferred MSI diagnostic | `azure-x64-smp-investigation.md` |
+| Guest-neutral x64 firmware diagnostic | `azure-x64-msvm-firmware-and-runner.md` |
+| gVNIC link change notification | `gce-gvnic-device.md` |
+| gVNIC mediated-DMA prerequisite | `tcg-dma-coherency-and-mediated-dma.md` |
+| gVNIC partially published transmit chains | `gce-gvnic-device.md` |
+| gVNIC queue discovery with limited page budgets | `gce-gvnic-device.md` |
+| gVNIC receive-ring page-budget follow-up | `gce-gvnic-device.md` |
+| gVNIC rejected-send retry | `gce-gvnic-device.md` |
+| gVNIC scheduling after partial TSO | `gce-gvnic-device.md` |
+| Heartbeat retry after a lost response | `vmbus-core-channel-lifetime-and-plugin.md` |
+| HLT polling and interrupt-return diagnostic | `azure-x64-smp-investigation.md` |
+| Host memory callbacks during x64 overlay transitions | `azure-x64-msvm-firmware-and-runner.md` |
+| Host-driven synthetic timer pump | `tcg-hyperv-cpu-synic-and-timers.md` |
+| Idle poll before synthetic interrupt control | `azure-x64-smp-investigation.md` |
+| Implementation checklist | `provider-hardware-selection-and-boot-matrix.md` |
+| Independent EBS and ENA same-instance reboot | `nitro-ebs-nvme-device.md`, `nitro-ena-device.md` |
+| Independent EBS controller reset interrupt | `nitro-ebs-nvme-device.md` |
+| Independent EBS Dataset Management | `nitro-ebs-nvme-device.md` |
+| Independent EBS MSI-X vectors | `nitro-ebs-nvme-device.md` |
+| Independent EBS per-queue guest I/O | `nitro-ebs-nvme-device.md` |
+| Independent EBS queue negotiation | `nitro-ebs-nvme-device.md` |
+| Independent EBS vendor performance statistics | `nitro-ebs-nvme-device.md` |
+| Independent EBS volatile write cache | `nitro-ebs-nvme-device.md` |
+| Independent EBS Write Zeroes | `nitro-ebs-nvme-device.md` |
+| Independent EBS Write Zeroes deallocation | `nitro-ebs-nvme-device.md` |
+| Independent ENA receive across reset | `nitro-ena-device.md` |
+| Independent ENA receive-drop accounting | `nitro-ena-device.md` |
+| Independent ENA reset and queued packets | `nitro-ena-device.md` |
+| Independent endpoint MSI-X retained pending bits | `vfio-user-transport-and-external-msi.md` |
+| Independent gVNIC control endpoint | `gce-gvnic-device.md` |
+| Independent gVNIC jumbo guest traffic | `gce-gvnic-device.md` |
+| Independent gVNIC network endpoint | `gce-gvnic-device.md` |
+| Independent gVNIC no-buffer accounting | `gce-gvnic-device.md` |
+| Independent gVNIC reboot and reprovisioning | `gce-gvnic-device.md` |
+| Independent gVNIC receive error handling | `gce-gvnic-device.md` |
+| Independent gVNIC receive reset boundary | `gce-gvnic-device.md` |
+| Independent gVNIC receive-queue traffic | `gce-gvnic-device.md` |
+| Independent gVNIC reset and queued packets | `gce-gvnic-device.md` |
+| Independent gVNIC statistics registration identity | `gce-gvnic-device.md` |
+| Independent gVNIC transmit-queue traffic | `gce-gvnic-device.md` |
+| Interleaved BSP and AP interrupt control | `azure-x64-smp-investigation.md` |
+| Interrupt instruction-boundary controls | `azure-x64-smp-investigation.md` |
+| Isolate the delayed idle ARP probe | `netvsp-rndis-synthetic-nic.md` |
+| KVM ARM64 host-timer vCPU adapter | `azure-arm64-kvm-and-tcg.md`, `tcg-hyperv-cpu-synic-and-timers.md` |
+| KVM registered-memory remapping experiment | `azure-arm64-kvm-and-tcg.md` |
+| Lazy synthetic timers | `tcg-hyperv-cpu-synic-and-timers.md` |
+| Linux ENA concurrent TCP and TSO | `nitro-ena-device.md` |
+| Linux gVNIC concurrent TCP and TSO | `gce-gvnic-device.md` |
+| Linux MSVM root-disk I/O and heartbeat check | `azure-x64-msvm-firmware-and-runner.md` |
+| Linux SMP boot without optical media | `azure-x64-smp-investigation.md` |
+| Linux x64 MSVM firmware and StorVSP boot | `azure-x64-msvm-firmware-and-runner.md` |
+| Linux x86 TCG StorVSP read/write experiment | `storvsp-synthetic-scsi-and-optical.md` |
+| Linux x86 TCG StorVSP root experiment | `storvsp-synthetic-scsi-and-optical.md` |
+| Linux x86 TCG VMBus diagnostic | `tcg-hyperv-cpu-synic-and-timers.md` |
+| Longer idle-pump comparison | `azure-x64-smp-investigation.md` |
+| Masked local-timer interrupt control | `azure-x64-smp-investigation.md` |
+| Mediated EC2 EBS and ENA | `tcg-dma-coherency-and-mediated-dma.md` |
+| Mediated unmap request validation | `tcg-dma-coherency-and-mediated-dma.md` |
+| Mixed local-timer and synthetic-interrupt control | `azure-x64-smp-investigation.md` |
+| MSVM architectural SynIC reset control | `tcg-hyperv-cpu-synic-and-timers.md` |
+| Multi-range VMBus GPADLs | `vmbus-core-channel-lifetime-and-plugin.md` |
+| Native GCE guest-agent reboot verification | `provider-metadata-dns-and-provisioning.md` |
+| Native synthetic timer pump bridge | `tcg-hyperv-cpu-synic-and-timers.md` |
+| Nested NMI during x2APIC diagnostic redirection | `tcg-hyperv-cpu-synic-and-timers.md` |
+| NetBSD 11.1 Azure ARM64 installer diagnosis | `azure-arm64-kvm-and-tcg.md` |
+| NetBSD 11.1 Azure TCG VMBus live-image check | `azure-x64-msvm-firmware-and-runner.md` |
+| NetBSD 11.1 combined EC2 ENA jumbo and TCP workload | `nitro-ena-device.md` |
+| NetBSD 11.1 EC2 and GCE TCG live-image checks | `provider-hardware-selection-and-boot-matrix.md` |
+| NetBSD 11.1 installer through StorVSP | `storvsp-synthetic-scsi-and-optical.md`, `azure-x64-msvm-firmware-and-runner.md` |
+| NetBSD 11.1 live boot from MSVM synthetic devices | `azure-x64-msvm-firmware-and-runner.md` |
+| NetBSD 11.1 MSVM firmware with synthetic networking | `azure-x64-msvm-firmware-and-runner.md` |
+| NetBSD 11.1 Nitro-like handoff SMP control | `nitro-lapic-handoff-and-uefi-chainloader.md` |
+| NetBSD 11.1 x86 through MSVM firmware | `azure-x64-msvm-firmware-and-runner.md` |
+| NetBSD ARM64 Azure serial diagnosis in structured results | `runner-lifecycle-images-and-reporting.md`, `azure-arm64-kvm-and-tcg.md` |
+| NetBSD ARM64 Azure synthetic boot guest support | `azure-arm64-kvm-and-tcg.md` |
+| NetBSD ARM64 Azure-profile NVMe boot check | `azure-arm64-kvm-and-tcg.md` |
+| NetBSD ARM64 embedded kernel configuration | `azure-arm64-kvm-and-tcg.md` |
+| NetBSD Azure VMBus reboot recheck | `provider-hardware-selection-and-boot-matrix.md`, `azure-x64-msvm-firmware-and-runner.md` |
+| NetBSD boot through the Nitro UEFI handoff | `nitro-lapic-handoff-and-uefi-chainloader.md` |
+| NetBSD GCE disk and metadata check | `gce-storage-identity-and-nvme.md`, `provider-metadata-dns-and-provisioning.md` |
+| NetBSD GCE metadata after reboot | `provider-metadata-dns-and-provisioning.md`, `provider-hardware-selection-and-boot-matrix.md` |
+| NetBSD gVNIC attachment diagnostic | `gce-gvnic-device.md` |
+| NetBSD independent EBS/ENA restart coverage | `nitro-ena-device.md`, `nitro-ebs-nvme-device.md` |
+| NetBSD MSVM root-disk I/O and heartbeat check | `azure-x64-msvm-firmware-and-runner.md` |
+| NetBSD MSVM synthetic-network metadata check | `azure-x64-msvm-firmware-and-runner.md` |
+| NetBSD Nitro APIC startup observation | `nitro-lapic-handoff-and-uefi-chainloader.md` |
+| NetBSD TCG heartbeat polling experiment | `hyperv-integration-services.md` |
+| NetBSD VMBus restart echo diagnosis | `vmbus-core-channel-lifetime-and-plugin.md`, `netvsp-rndis-synthetic-nic.md` |
+| NetBSD VMBus root with guest metadata verification | `azure-x64-msvm-firmware-and-runner.md` |
+| NetBSD x86 TCG NetVSP experiment | `netvsp-rndis-synthetic-nic.md` |
+| NetBSD x86 TCG StorVSP experiment | `storvsp-synthetic-scsi-and-optical.md` |
+| NetBSD x86 TCG StorVSP root experiment | `storvsp-synthetic-scsi-and-optical.md` |
+| NetVSP completion at the request-queue limit | `netvsp-rndis-synthetic-nic.md` |
+| NetVSP HALT with occupied receive slots | `netvsp-rndis-synthetic-nic.md` |
+| NetVSP idle-wait disconnect handling | `netvsp-rndis-synthetic-nic.md` |
+| NetVSP output at the work-pass limit | `netvsp-rndis-synthetic-nic.md`, `azure-x64-smp-investigation.md` |
+| NetVSP oversized receive frames | `netvsp-rndis-synthetic-nic.md` |
+| NetVSP retryable session teardown | `netvsp-rndis-synthetic-nic.md` |
+| Nitro BSP LAPIC trace and controlled ICR experiment | `nitro-lapic-handoff-and-uefi-chainloader.md` |
+| Nitro direct-offset APIC instruction fixture | `nitro-lapic-handoff-and-uefi-chainloader.md` |
+| Nitro disabled-BSP fixed interrupt fixture | `nitro-lapic-handoff-and-uefi-chainloader.md` |
+| Nitro EBS block-device metadata consistency | `nitro-ebs-nvme-device.md`, `provider-metadata-dns-and-provisioning.md` |
+| Nitro EBS Identify from an authenticated guest | `nitro-ebs-nvme-device.md` |
+| Nitro ENA and GCE device milestones | `nitro-lapic-handoff-and-uefi-chainloader.md`, `nitro-ena-device.md`, `gce-gvnic-device.md`, `tcg-hyperv-cpu-synic-and-timers.md` |
+| Nitro fixture ICR readback lifetime | `nitro-lapic-handoff-and-uefi-chainloader.md` |
+| Nitro UEFI staging on legacy MBR disks | `nitro-lapic-handoff-and-uefi-chainloader.md` |
+| Nitro UEFI vendor loader paths | `nitro-lapic-handoff-and-uefi-chainloader.md` |
+| No-NetVSP SMP interrupt snapshot | `azure-x64-smp-investigation.md` |
+| NVMe boot with a synthetic resource disk | `azure-x64-msvm-firmware-and-runner.md`, `storvsp-synthetic-scsi-and-optical.md` |
+| Offline EC2 and GCE provider disk boots | `provider-hardware-selection-and-boot-matrix.md` |
+| One-GiB x64 MSVM firmware diagnostic | `azure-x64-msvm-firmware-and-runner.md` |
+| One-shot synthetic timer expiration state | `tcg-hyperv-cpu-synic-and-timers.md` |
+| Ordered serial steps in the CLI | `runner-lifecycle-images-and-reporting.md` |
+| Overlay rollback failure handling | `azure-x64-msvm-firmware-and-runner.md` |
+| Partial-page VMBus GPADL buffers | `vmbus-core-channel-lifetime-and-plugin.md` |
+| PLAN.md status snapshot | `provider-hardware-selection-and-boot-matrix.md` |
+| Plugin bundle transport capability | `azure-x64-msvm-firmware-and-runner.md` |
+| Post-serial guest network verification | `runner-lifecycle-images-and-reporting.md` |
+| Private Azure worker mediated writes | `tcg-dma-coherency-and-mediated-dma.md` |
+| Private MSI-X BAR reservation | `vfio-user-transport-and-external-msi.md` |
+| Private MSI-X readback and expander experiment | `vfio-user-transport-and-external-msi.md` |
+| Private MSI-X route rechecks and shutdown ordering | `vfio-user-transport-and-external-msi.md` |
+| Private Q35 ECAM interrupt experiment | `vfio-user-transport-and-external-msi.md` |
+| Private x64 worker and external MSI experiment | `vfio-user-transport-and-external-msi.md`, `azure-x64-msvm-firmware-and-runner.md` |
+| Provider hardware selection in the QEMU runner | `provider-hardware-selection-and-boot-matrix.md` |
+| Provider receive reset boundary | `nitro-ena-device.md`, `gce-gvnic-device.md` |
+| Provider-device capability preflight | `provider-hardware-selection-and-boot-matrix.md` |
+| Published Azure x64 firmware build | `azure-x64-msvm-firmware-and-runner.md` |
+| Q35 ECAM motherboard reservation | `vfio-user-transport-and-external-msi.md` |
+| Q35 NVMe at 1 GiB | `azure-x64-msvm-firmware-and-runner.md` |
+| Q35 NVMe at 6 GiB | `azure-x64-msvm-firmware-and-runner.md` |
+| Q35 NVMe at 8 GiB | `azure-x64-msvm-firmware-and-runner.md` |
+| Q35 split memory experiment | `azure-x64-msvm-firmware-and-runner.md` |
+| QEMU ENA multi-queue scheduling regression | `nitro-ena-device.md` |
+| QEMU gVNIC partial-TSO scheduling regression | `gce-gvnic-device.md` |
+| Rebuilt Bazel QEMU plugin host | `azure-x64-msvm-firmware-and-runner.md` |
+| Recovered later progress notes | `vmbus-core-channel-lifetime-and-plugin.md`, `netvsp-rndis-synthetic-nic.md`, `tcg-hyperv-cpu-synic-and-timers.md` |
+| Repeated gVNIC send rejection | `gce-gvnic-device.md` |
+| Reusable synthetic timer wake calculation | `tcg-hyperv-cpu-synic-and-timers.md` |
+| Reusable x64 firmware configuration | `azure-x64-msvm-firmware-and-runner.md` |
+| RNDIS initialization version negotiation | `netvsp-rndis-synthetic-nic.md` |
+| Secondary VP partition-wide MSR writes | `azure-x64-smp-investigation.md` |
+| Secondary-vCPU partition-wide MSR reads | `azure-x64-smp-investigation.md` |
+| Separate UEFI loader handoff and real Linux guest | `nitro-lapic-handoff-and-uefi-chainloader.md` |
+| Shared-RAM initramfs capture | `azure-x64-smp-investigation.md` |
+| Single-thread TCG idle comparison | `azure-x64-smp-investigation.md` |
+| Standalone VHDX image support | `runner-lifecycle-images-and-reporting.md` |
+| StorVSP 4 KiB logical-sector foundation | `storvsp-synthetic-scsi-and-optical.md` |
+| StorVSP completion at the work-pass limit | `storvsp-synthetic-scsi-and-optical.md`, `azure-x64-smp-investigation.md` |
+| StorVSP SCSI control mode page | `storvsp-synthetic-scsi-and-optical.md` |
+| StorVSP WRITE(12) | `storvsp-synthetic-scsi-and-optical.md` |
+| Sustained Azure x64 VMBus activity | `hyperv-integration-services.md`, `azure-x64-msvm-firmware-and-runner.md` |
+| Sustained EC2 ENA keepalives | `nitro-ena-device.md` |
+| Sustained GCE guest networking | `gce-gvnic-device.md` |
+| Sustained synthetic interrupt control | `azure-x64-smp-investigation.md` |
+| Synchronized Go-bridge overlap experiment | `azure-x64-smp-investigation.md` |
+| Synthetic timer scheduling boundary | `tcg-hyperv-cpu-synic-and-timers.md` |
+| TCG CPU and SynIC milestone | `tcg-hyperv-cpu-synic-and-timers.md` |
+| TCG diagnostic network readiness | `netvsp-rndis-synthetic-nic.md` |
+| TCG guest boot matrix | `provider-hardware-selection-and-boot-matrix.md` |
+| Three-GiB Azure x64 TCG memory | `azure-x64-msvm-firmware-and-runner.md` |
+| Timer-aware Azure TCG idle wait | `tcg-hyperv-cpu-synic-and-timers.md` |
+| Two-GiB Azure x64 TCG memory | `azure-x64-msvm-firmware-and-runner.md` |
+| Two-vCPU Azure boot after work-pass fixes | `azure-x64-smp-investigation.md` |
+| Ubuntu ARM64 Azure diagnostic and KVP | `azure-arm64-kvm-and-tcg.md`, `hyperv-integration-services.md` |
+| Ubuntu ARM64 TCG provisioning investigation | `azure-arm64-kvm-and-tcg.md`, `provider-metadata-dns-and-provisioning.md` |
+| Ubuntu Azure x64 cloud image | `provider-metadata-dns-and-provisioning.md`, `azure-x64-msvm-firmware-and-runner.md` |
+| Unmodified NetBSD ARM64 image with Azure NVMe fallback | `azure-arm64-kvm-and-tcg.md` |
+| Verified-amd64 SMP interrupt snapshot | `azure-x64-smp-investigation.md` |
+| Versioned native NetVSP frame limit | `netvsp-rndis-synthetic-nic.md` |
+| VMBus close under control-queue backpressure | `vmbus-core-channel-lifetime-and-plugin.md` |
+| VMBus heartbeat during blocked control delivery | `vmbus-core-channel-lifetime-and-plugin.md` |
+| VMBus open reply receipt ordering | `vmbus-core-channel-lifetime-and-plugin.md` |
+| VMBus plugin failure handling | `vmbus-core-channel-lifetime-and-plugin.md` |
+| VMBus service progress with blocked control delivery | `vmbus-core-channel-lifetime-and-plugin.md` |
+| Wake-only comparison | `azure-x64-smp-investigation.md` |
+| Wall-clock timer host for Go frontends | `tcg-hyperv-cpu-synic-and-timers.md` |
+| x2APIC AutoEOI retry | `tcg-hyperv-cpu-synic-and-timers.md`, `azure-x64-smp-investigation.md` |
+| x64 NetVSP version-1 receive capacity | `netvsp-rndis-synthetic-nic.md` |
+| x86 TCG shared-memory code coherency control | `tcg-dma-coherency-and-mediated-dma.md` |
+| x86 TCG x2APIC AutoEOI experiment | `tcg-hyperv-cpu-synic-and-timers.md` |
+
+### Synthesis documents
+
+| Synthesis Document | Consolidates |
+|--------------------|--------------|
+| `development-history-synthesis.md` | The whole removed journal, coarsely and in topic order; overlaps every source topic document |
+
+No source topic document has yet been folded into a `deep-sleep` synthesis;
+all 18 remain standalone source documents.
+
+See [LTM/INDEX.md](LTM/INDEX.md) for the full index.
+
+## 2026-11-29 — distill-memories into canonical docs
+
+Promoted durable LTM knowledge into the canonical agent docs:
+
+- `OVERVIEW.md`: provider-hardware pairing, Azure runner scopes, NetBSD
+  driver gaps, and documentation map wording.
+- `ARCHITECTURE.md`: a "Runner invariants" subsection, the fixture DNS and
+  MTU table, `--provider-hardware` defaults and identity mapping, four device
+  transports with vfio-user and mediated-DMA invariants, a new "VMBus,
+  Hyper-V, and the Azure Runners" section and a "Nitro Handoff Compatibility"
+  section.
+- `QUALITY_GATE.md`: layered integration-service claims, the regression vs.
+  edge-condition distinction, image-identity recording, qtest diagnostic
+  limits, disclosed fixture inputs, and permitted reference sources.
+
+## 2026-11-29 — codebase review
+
+A read-only review of all non-test source, split into seven slices reviewed
+in parallel:
+
+- VMBus core and services
+- SynIC, Hyper-V CPU and the ARM64 KVM frontend
+- Nitro devices
+- gVNIC and vfio-user
+- QEMU runner, CLI and images
+- Azure x64 runner, its c-archive and the VMBus TCG bridge
+- network, providers, verification and C shims
+
+Reviewers traced each candidate through its call path and dropped anything an
+earlier check prevents or that LTM/TODO already documents. I re-checked the
+high and medium findings against the code. Reproducers and fuzz harnesses
+live under `.agents-workspace/tmp/review-*/`, outside version control.
+
+Scope:
+
+- No repository file was changed, and no Bazel, QEMU or guest integration
+  test ran.
+- `go vet` and unit tests passed on every reviewed package, with `-race` on
+  most.
+- Fuzzing of ENA registers and data path, PRP resolution and NVMe commands
+  ran about six minutes in total and found no failure.
+- The C fixtures under `internal/qemu/testdata`, other than
+  `tcg_plugin_vmbus_probe.c`, were only skimmed.
+
+Nothing critical turned up. No path writes to the user's source image or
+firmware templates. Guest-controlled ring, GPA-direct, GPADL, SCSI CDB, NVMe
+PRP and command, ENA descriptor and TSO, gVNIC QPL and descriptor, and
+vfio-user message parsing is bounded. Network isolation holds: no forwarding
+or default route, profile-scoped endpoints, and SSH forwarding bound only to
+loopback. SSH host keys are pinned after first contact, and IMDS/metadata
+handlers bound their tokens, waiters and bodies.
+
+High:
+
+- SSH "none" authentication can produce a false pass. `internal/verify`
+  offers only `ssh.PublicKeys`, but x/crypto tries `none` first. A guest
+  sshd that accepts it, such as one with an empty-password account, gets
+  `ssh-key-delivery` Passed without the ephemeral key being offered. This
+  was reproduced with an x/crypto test server.
+
+Medium, results confirmed by trace and most reproduced:
+
+- The VMBus TCG bridge handles firmware-port I/O without a privilege check
+  and selects it by virtual address.
+- Guest firmware-log text can forge the runner's KVP, S5 and shutdown
+  evidence markers, which are matched as substrings. Combined with the
+  previous finding, user-mode guest code could forge a `--verify-kvp` or
+  `--verify-shutdown` pass.
+- Runner-created reboot and capture disks are format-probed by `qemu-img`,
+  so a guest-written header changes the next boot's format and size.
+- Time-sync and shutdown timeouts are evaluated before an already-queued
+  reply is read, and the timeout fails the whole VMBus adapter.
+- A NetVSP receive-buffer revoke with outstanding indications fails the
+  whole adapter.
+- QEMU is not tied to pouf's lifetime (no process group or parent-death
+  signal), and Ctrl-C can be misclassified as Failed or as exit 0.
+- On ARM64 KVM, an undeliverable SINT vector faults SynIC permanently, so
+  `Partition.Reset` never succeeds and the runner skips cleanup of its temp
+  directory and private disk copy.
+
+Low:
+
+- Runner and reporting:
+  - fixed 30 s post-run digest limit
+  - a report can be `passed` next to an error
+  - firmware inputs are not digested, contrary to `ARCHITECTURE.md`
+  - the VHDX Required flag is ignored
+  - a single QMP timeout is fatal
+  - Azure ARM64 EFI preparation uses a hard-coded `/tmp`
+  - an endpoint error just before QEMU exits is dropped
+  - off-subnet guest packets fail the network
+- Nitro:
+  - the ENA C ABI and C shim assume 8 queue IDs instead of 16
+  - a runt TX frame kills the vfio-user ENA endpoint
+  - Identify for an invalid NSID returns success
+- GCE:
+  - an undersized stats region kills the gVNIC endpoint
+  - the gVNIC control peer has no request backpressure
+  - GCE metadata reports MTU 1500
+- Azure / VMBus:
+  - the plugin's instruction-site records grow toward a fatal cap
+  - bundle digests are check-then-use
+  - a reopen accepts a GPADL pending teardown
+  - an unanswered KVP request blocks the queue
+  - `docs/VMBUS.md` misstates late heartbeat replies
+  - ARM64 recoverable rejections are fatal
+  - the patched-QEMU PostMessage handler fetches guest memory twice
+- DMA: the mediated guard fences any active write on an unrelated unmap.
+
+All 30 findings are tracked in `TODO.md` with a `(review: <severity>)` tag
+and this section as their source. The ones that can produce a false pass
+are `ssh-none-auth-false-pass`, `plugin-log-marker-forgery` (together with
+`plugin-firmware-io-privilege`), `report-status-with-error` and
+`endpoint-error-before-exit`.
+
+## 2026-11-29 — tackle-todos: code-review fixes
+
+### Scope
+
+Resolved the 31 actionable items from the 2026-11-29 codebase review (30
+findings plus `readme-ena-queue-pair-claim`):
+
+- Seven parallel agents worked on disjoint file sets. Each confirmed its
+  finding against current code, then added a regression test that it checked
+  fails without the fix.
+- No `TODO`/`FIXME` comments exist in `cmd/`, `internal/` or `contrib/`.
+- The 65 deferred items (42 guest-run, 23 design) were not attempted.
+- The consolidated list is in `.agents-workspace/tmp/consolidated-todos.md`.
+
+### Verification
+
+Go gate:
+
+- `gofmt -l cmd internal` printed nothing.
+- `go vet ./...` and `go test ./...` passed, and each unit ran `-race` on its
+  packages.
+
+Bazel:
+
+- 28 test targets passed, including `//:vmbus_tests`, the ENA/gVNIC ABI
+  harnesses and `tcg_plugin_device_backends_test`.
+- `TestControlPeerBackpressureSurvivesPostedBurst` failed 1 of 4 runs under
+  the Bazel sandbox. The cause was kernel socket-buffer dependence in the
+  test, not an endpoint defect. The test was made deterministic and then
+  passed 10 of 10 runs.
+- Built: `//:vmbus_tcg_probe`, `//:msvm_x64_tcg_bundle`,
+  `//contrib/qemu:qemu_nitro_tcg` and `//:qemu_hyperv_tcg`.
+  - `qemu_nitro_tcg`'s EBS, ENA and gVNIC device probes passed, covering the
+    `pouf-ena.c` change.
+  - `qemu_hyperv_tcg`'s booted CPU/SynIC probe passed, including SynIC reset
+    with a pending message, covering the `pouf-hyperv.c` PostMessage change.
+
+Build environment for the QEMU targets:
+
+- No `bazel` is on `PATH`; the Bazelisk-cached Bazel 8.5.1 binary was used.
+- The QEMU builds used the isolated SDK at `/tmp/puffy-qemu-sdk` through
+  `--action_env`: `PATH`, `PKG_CONFIG_PATH`, `PKG_CONFIG_SYSROOT_DIR`,
+  `QEMU_EXTRA_CFLAGS=-I…/usr/include` and
+  `QEMU_EXTRA_LDFLAGS=-L…/usr/lib/aarch64-linux-gnu`.
+- The QEMU 8.2.2 builds also needed `PYTHONPATH` for Meson 1.3.2. The QEMU 11
+  bundle build must not have it.
+- `qemu_hyperv_tcg` also needed `LD_LIBRARY_PATH` pointing to only the
+  extracted x86-64 binutils libraries (libbfd, libopcodes, libctf), staged as
+  symlinks in `.agents-workspace/tmp/binutils-libs`.
+
+Not run: QEMU guest boots and guest integration tests. Guest-visible
+behavior of these fixes is therefore established only by unit, fixture and
+device-probe tests.
+
+### Changes by area
+
+Verification and network:
+
+- The verifier detects SSH login without the ephemeral key, for example
+  "none" authentication. `ssh-key-delivery` and the reboot, poweroff and
+  Azure reopen checks then fail immediately (`ErrKeyNotUsed`).
+- Off-subnet guest DNS/DHCP replies are dropped and counted
+  (`unroutable_guest_replies`) instead of failing the network.
+- DHCP unicasts only to `GuestIP`.
+
+QEMU runner and report:
+
+- QEMU runs in its own process group with `Pdeathsig` (Linux), and a canceled
+  run is always inconclusive.
+- The post-run digest limit scales with image size.
+- A report with an error can no longer be `passed`.
+- An endpoint error just before QEMU exits is kept, except a disconnect at a
+  normal exit.
+- One late QMP reply is tolerated. A persistently slow monitor adds an
+  inconclusive `qemu-monitor` check.
+- Firmware inputs are digested (`firmware_inputs`, required
+  `firmware-unchanged`).
+- Azure ARM64 EFI preparation works under the run directory.
+- GCE metadata reports the configured MTU.
+
+VMBus services:
+
+- `OpenChannel` rejects a GPADL with a pending teardown or active pins.
+- Time sync and shutdown drain queued replies before their deadline, and
+  their timeouts no longer fault the adapter. Late replies are validated and
+  retired; a power-off timeout is never an acknowledgement.
+- A NetVSP receive-buffer revoke with outstanding indications is accepted; it
+  abandons them safely.
+- A KVP request is abandoned when its caller gives up.
+- `docs/VMBUS.md` heartbeat text corrected.
+
+SynIC and Hyper-V CPU:
+
+- `Partition.Reset` removes overlays even after a sink fault.
+- The ARM64 KVM frontend rejects SINT vectors its injector cannot deliver
+  (`0x50`).
+- ARM64 recoverable rejections return Hyper-V statuses (`0x18`, `0x5`).
+- The `pouf msvm` runner always removes its private directory, keeping RAM
+  mapped when teardown failed.
+- `pouf-hyperv.c` routes PostMessage through its own handler table
+  (`pouf_hv_set_msg_handler`) with the single validated copy. QEMU's
+  production VMBus device stays disabled in that target; enabling it later
+  needs a handler registration.
+
+Azure x64 and image:
+
+- `image.InspectFormat` exists, and runner-owned reboot/capture disks are
+  inspected as raw. During the coordinator pass, StorVSP raw-disk preparation
+  was also switched to re-inspect with the known format, with test
+  `TestPrepareRawDiskKeepsInspectedRawFormatDespiteGuestHeader`.
+- VHDX rejects unknown Required region and metadata entries.
+- The bundle compares the firmware digest with its manifest and loads a
+  verified private plugin copy (`plugin_sha256`).
+- `pouf msvm-x64` QEMU gets its own process group and `Pdeathsig`.
+- Evidence markers match whole lines only, and plugin firmware log text
+  carries the `pouf firmware log: ` prefix.
+- Plugin firmware-port I/O requires real mode or identity-mapped CPL 0.
+- Plugin instruction sites are deduplicated, with an inline fallback when
+  the site table is full.
+
+Nitro:
+
+- ENA completion-pending and the C shim flush cover all 16 queue IDs
+  through the new `PoufENADoorbellQueue` export.
+- TX frames shorter than 14 bytes complete as counted TX drops on both
+  transports. The in-process path had the same defect, through the network
+  layer's frame check.
+- Identify CNS 0 rejects NSIDs other than 1.
+- The README ENA probe sentence is corrected.
+
+gVNIC and vfio-user:
+
+- An undersized stats region is skipped and counted.
+- The gVNIC control peer always uses request backpressure. Single-socket
+  message DMA now fails explicitly; the runner always supplies shared memfd
+  RAM for `gvnic-vfio`.
+- A mediated write that has not started waits for an unrelated unmap. The
+  in-flight fence stays temporal, because the guard cannot map an IOVA lease
+  to the guest-physical range that qtest writes.
+
+### Docs and follow-ups
+
+Documentation updated:
+
+- README: report fields and checks, bundle plugin copy, SSH none-auth, ENA
+  probe scope.
+- `ARCHITECTURE.md` runner invariants.
+- `LTM/tcg-dma-coherency-and-mediated-dma.md` fence wording.
+
+Narrower follow-ups were added to `TODO.md`:
+
+- `firmware-digest-chainloader`
+- `mediated-endpoint-error-after-exit`
+- `ic-timeout-reporting`
+- `ena-high-queue-refill-probe`
+- `plugin-efi-runtime-port-io`
+- `msvmx64-bundle-qemu-digest`
+
+## 2026-11-29 — tackle-todos: full Bazel test sweep
+
+All 33 `tests(//...)` targets passed in one `bazel test` invocation with no
+`--action_env` (log: `.agents-workspace/tmp/bazel-alltests.log`). Six of them
+ran fresh and 27 came from cache.
+
+- The fresh runs included five targets the earlier tackle-todos batch had not
+  covered: `//cmd/pouf:pouf_test`, `//contrib/msvm:firmware_archive_test`,
+  `//contrib/msvm:x64_bundle_test`, `//internal/qemu:qemu_test` and
+  `//internal/qemu/testdata:arm64_net_backpressure_test`.
+- The sixth fresh run was `//internal/gce/gvnicvfio:gvnicvfio_test`, after its
+  test became deterministic.
+
+The QEMU target builds recorded in the previous entry were not repeated. No
+guest boots were run.
+
+## 2026-11-29 — rename puffy to pouf
+
+The project is now named pouf. This is a clean break: no fallbacks for the
+old names. At the user's request, the journal and LTM history were rewritten
+along with the code and current docs.
+
+### Scope
+
+- Tracked text files were rewritten `puffy`→`pouf`, `Puffy`→`Pouf`,
+  `PUFFY`→`POUF`. That covers:
+  - the Go module `pouf`, the Bazel module, `cmd/pouf*` directories, binaries
+    and Bazel targets;
+  - `POUF_*` environment variables, cgo and C symbols, QEMU device type
+    names, and guest markers and paths;
+  - `.gitignore`'s `/.pouf/`.
+- Fifteen paths were renamed with `git mv`.
+- One deliberate exception: the host SDK path `/tmp/puffy-qemu-sdk` stays as
+  written, because it names an existing directory.
+
+### Fixed-width fields
+
+The new name is one byte shorter, so fixed-width fields were padded to keep
+their size:
+
+- ACPI OEM ID `"POUF  "` (6 bytes) and OEM table ID `"POUFVM  "` (8 bytes)
+- FAT OEM name `"POUF    "` and volume label `"POUF EFI   "`
+- the Linux ACPI banner marker `"POUF   VMBUS"`
+- the NetBSD serial-patch magic `POUFNS01` (8 bytes)
+
+Length-dependent encodings were corrected by hand:
+
+- the RFC 3397 search label `4 pouf` in `internal/network/dhcp.go` and two
+  integration-test DNS names;
+- `rawdisk_path_test.go`'s prefix slice;
+- `strncmp` length 24 in `tcg_plugin_device_backends_test.c`.
+
+### Regenerated fixtures
+
+The regeneration tools were extracted from Ubuntu debs into
+`.agents-workspace/tmp/rename-tools`. Before use, they reproduced the
+pre-rename fixtures byte for byte. Regenerated:
+
+- the four `.aml` tables, with `iasl` 20230628;
+- the three EFI probes, with `nasm` 2.16.01; the 8192 variant uses
+  `-DPOUF_HIGH_RAM_8192`;
+- the embedded `azure_arm64_acpi_installer.raw.gz`, with native
+  `as --defsym POUF_FADT_HV=1` plus `objcopy` and `efidisk.BootDiskARM64`.
+
+`TestAzureARM64InstallerMatchesSource` passes against the new installer.
+
+### Verification
+
+- `gofmt -l` is clean, and `go vet ./...` and `go test ./...` pass.
+- All 33 Bazel test targets pass (`.agents-workspace/tmp/bazel-rename-tests.log`).
+- No guest boots were run. Integration tests that grep guest output for
+  renamed markers are therefore not exercised.
+- The QEMU targets were rebuilt from the renamed device sources, with the
+  same SDK environment as the tackle-todos entry:
+  - `qemu_nitro_tcg`: EBS, ENA and gVNIC probes passed.
+  - `qemu_hyperv_tcg`: `POUF_HV_TCG_CPU_PASS`, `POUF_HV_TCG_SYNIC_PASS`,
+    `cpu_reset` and `synic_reset_with_pending_message` passed.
+  - `//:vmbus_tcg_probe` and `//contrib/msvm:msvm_x64_tcg_bundle` built.

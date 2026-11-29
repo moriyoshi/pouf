@@ -1,0 +1,26 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+package(default_visibility = ["//visibility:public"])
+
+go_library(
+    name = "network",
+    srcs = glob(["*.go"], exclude = ["*_test.go"]),
+    importpath = "pouf/internal/network",
+    deps = [
+        "@com_github_insomniacslk_dhcp//dhcpv4",
+        "@dev_gvisor_gvisor//pkg/buffer",
+        "@dev_gvisor_gvisor//pkg/tcpip",
+        "@dev_gvisor_gvisor//pkg/tcpip/adapters/gonet",
+        "@dev_gvisor_gvisor//pkg/tcpip/header",
+        "@dev_gvisor_gvisor//pkg/tcpip/link/channel",
+        "@dev_gvisor_gvisor//pkg/tcpip/link/ethernet",
+        "@dev_gvisor_gvisor//pkg/tcpip/network/arp",
+        "@dev_gvisor_gvisor//pkg/tcpip/network/ipv4",
+        "@dev_gvisor_gvisor//pkg/tcpip/stack",
+        "@dev_gvisor_gvisor//pkg/tcpip/transport/icmp",
+        "@dev_gvisor_gvisor//pkg/tcpip/transport/tcp",
+        "@dev_gvisor_gvisor//pkg/tcpip/transport/udp",
+        "@dev_gvisor_gvisor//pkg/waiter",
+        "@org_golang_x_net//dns/dnsmessage",
+    ],
+)

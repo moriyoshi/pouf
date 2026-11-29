@@ -1,0 +1,15 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+package(default_visibility = ["//visibility:public"])
+
+go_library(
+    name = "nvme",
+    srcs = ["admin.go", "identify.go", "io.go", "prp.go", "register_worker.go", "registers.go", "stats.go"],
+    importpath = "pouf/internal/nitro/nvme",
+)
+
+go_test(
+    name = "nvme_test",
+    srcs = ["admin_test.go", "gce_test.go", "io_test.go", "prp_test.go", "queue_management_test.go", "register_worker_test.go", "registers_test.go", "stats_test.go"],
+    embed = [":nvme"],
+)

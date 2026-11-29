@@ -1,0 +1,12 @@
+[Unit]
+Description=Disposable Azure WireServer Ready probe
+DefaultDependencies=no
+After=systemd-networkd.service
+Wants=systemd-networkd.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'for i in $(seq 1 50); do goal=$(/usr/bin/curl --noproxy "*" -fsS -H x-ms-version:2012-11-30 "http://168.63.129.16/machine/?comp=goalstate") || { sleep 1; continue; }; container=$(echo "$goal" | sed "s|.*<ContainerId>||;s|<.*||"); instance=$(echo "$goal" | sed "s|.*<InstanceId>||;s|<.*||"); [ -n "$container" ] && [ "$instance" = "12345678-1234-4234-8234-123456789abc" ] || { sleep 1; continue; }; body="<Health><GoalStateIncarnation>1</GoalStateIncarnation><Container><ContainerId>$container</ContainerId><RoleInstanceList><Role><InstanceId>$instance</InstanceId><Health><State>Ready</State></Health></Role></RoleInstanceList></Container></Health>"; /usr/bin/curl --noproxy "*" -fsS -X POST -H x-ms-version:2012-11-30 -H Content-Type:text/xml --data "$body" "http://168.63.129.16/machine/?comp=health" && echo POUF_AZURE_READY_OK > /dev/console && exit 0; sleep 1; done; exit 1'
+
+[Install]
+WantedBy=network-online.target

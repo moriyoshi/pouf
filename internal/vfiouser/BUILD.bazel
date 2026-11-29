@@ -1,0 +1,21 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+package(default_visibility = ["//visibility:public"])
+
+go_library(
+    name = "vfiouser",
+    srcs = ["dma_linux.go", "interrupt_channel_linux.go", "interrupt_dispatch_linux.go", "interrupt_endpoint_linux.go", "irq_linux.go", "irq_relay_linux.go", "mediated_dma_linux.go", "msix_linux.go", "peer_linux.go", "qtest_memory_linux.go", "version_linux.go"],
+    importpath = "pouf/internal/vfiouser",
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["@org_golang_x_sys//unix"],
+)
+
+go_test(
+    name = "vfiouser_test",
+    size = "small",
+    srcs = ["dma_linux_test.go", "interrupt_channel_linux_test.go", "interrupt_dispatch_linux_test.go", "interrupt_endpoint_linux_test.go", "irq_linux_test.go", "irq_relay_linux_test.go", "mediated_dma_linux_test.go", "msix_linux_test.go", "peer_linux_test.go", "qtest_memory_linux_test.go", "tcg_dma_integration_test.go", "tcg_dma_x86_linux_test.go", "version_linux_test.go"],
+    data = ["testdata/tcg_dma_cache_aarch64.s"],
+    embed = [":vfiouser"],
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["@org_golang_x_sys//unix"],
+)

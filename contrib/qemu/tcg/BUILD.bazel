@@ -1,0 +1,11 @@
+package(default_visibility = ["//visibility:public"])
+
+exports_files([
+    "apply.py",
+    "pouf-hyperv.c",
+    "pouf-hyperv.h",
+    "pouf-synic-test.c",
+    "probe.py",
+    "probe.S",
+    "test_bootstrap.py",
+])

@@ -1,0 +1,20 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+package(default_visibility = ["//visibility:public"])
+
+go_library(
+    name = "azure",
+    srcs = glob(["*.go"], exclude = ["*_test.go"]),
+    importpath = "pouf/internal/provider/azure",
+    deps = [
+        "//internal/provider",
+        "@org_golang_x_crypto//ssh",
+    ],
+)
+
+go_test(
+    name = "azure_test",
+    srcs = glob(["*_test.go"]),
+    embed = [":azure"],
+    deps = ["@org_golang_x_crypto//ssh"],
+)

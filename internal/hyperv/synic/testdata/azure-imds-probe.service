@@ -1,0 +1,12 @@
+[Unit]
+Description=Disposable Azure metadata connectivity probe
+DefaultDependencies=no
+After=systemd-networkd.service
+Wants=systemd-networkd.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'for i in $(seq 1 50); do value=$(/usr/bin/curl --noproxy "*" -fsS -H Metadata:true "http://169.254.169.254/metadata/instance/compute/vmId?api-version=2021-08-01&format=text") && [ "$value" = "12345678-1234-4234-8234-123456789abc" ] && echo POUF_AZURE_IMDS_OK > /dev/console && exit 0; sleep 1; done; exit 1'
+
+[Install]
+WantedBy=network-online.target

@@ -1,0 +1,12 @@
+[Unit]
+Description=Disposable Azure WireServer connectivity probe
+DefaultDependencies=no
+After=systemd-networkd.service
+Wants=systemd-networkd.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'for i in $(seq 1 50); do value=$(/usr/bin/curl --noproxy "*" -fsS -H x-ms-version:2012-11-30 "http://168.63.129.16/machine/?comp=goalstate") && case "$value" in *"<GoalState>"*"12345678-1234-4234-8234-123456789abc"*"</GoalState>"*) echo POUF_AZURE_FABRIC_OK > /dev/console; exit 0;; esac; sleep 1; done; exit 1'
+
+[Install]
+WantedBy=network-online.target

@@ -1,0 +1,16 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+package(default_visibility = ["//visibility:public"])
+
+go_library(
+    name = "image",
+    srcs = ["efi_only.go", "image.go", "vhdx.go"],
+    importpath = "pouf/internal/image",
+)
+
+go_test(
+    name = "image_test",
+    size = "small",
+    srcs = ["efi_only_test.go", "image_test.go", "vhdx_test.go"],
+    embed = [":image"],
+)

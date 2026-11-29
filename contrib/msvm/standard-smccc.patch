@@ -1,0 +1,136 @@
+diff --git a/MsvmPkg/Library/HvHypercallLib/AArch64/HypercallImpl.S b/MsvmPkg/Library/HvHypercallLib/AArch64/HypercallImpl.S
+index 189d1bf..0e61f3a 100644
+--- a/MsvmPkg/Library/HvHypercallLib/AArch64/HypercallImpl.S
++++ b/MsvmPkg/Library/HvHypercallLib/AArch64/HypercallImpl.S
+@@ -6,7 +6,6 @@
+ //
+ #include <AsmMacroLib.h>
+ 
+-#define ARM64_HYPERCALL_IMM16 1
+ 
+ //
+ // HV_HYPERCALL_OUTPUT
+@@ -17,7 +16,18 @@
+ // );
+ //
+ ASM_FUNC(AsmHyperCall)
+-    hvc #ARM64_HYPERCALL_IMM16
++    mov x7, x6
++    mov x6, x5
++    mov x5, x4
++    mov x4, x3
++    mov x3, x2
++    mov x2, x1
++    mov x1, x0
++    movz w0, #1
++    movk w0, #0x4600, lsl #16
++    hvc #0
++    mov x15, x6
++    mov x16, x7
+     ret
+ 
+ //
+@@ -39,7 +49,18 @@ ASM_FUNC(AsmGetVpRegister64)
+     mov x5, #0                      // OUT InputList[0].RegisterValue.Low
+     mov x6, #0                      // OUT InputList[0].RegisterValue.High
+ 
+-    hvc #ARM64_HYPERCALL_IMM16
++    mov x7, x6
++    mov x6, x5
++    mov x5, x4
++    mov x4, x3
++    mov x3, x2
++    mov x2, x1
++    mov x1, x0
++    movz w0, #1
++    movk w0, #0x4600, lsl #16
++    hvc #0
++    mov x15, x6
++    mov x16, x7
+ 
+     ldp x2, x1, [sp], #0x10         // Pop RegisterBuffer into x1
+     str x15, [x1]                   // Store result in x15 into *RegisterBuffer
+@@ -66,7 +87,18 @@ ASM_FUNC(AsmGetVpRegister)
+     mov x5, #0                      // OUT InputList[0].RegisterValue.Low
+     mov x6, #0                      // OUT InputList[0].RegisterValue.High
+ 
+-    hvc #ARM64_HYPERCALL_IMM16
++    mov x7, x6
++    mov x6, x5
++    mov x5, x4
++    mov x4, x3
++    mov x3, x2
++    mov x2, x1
++    mov x1, x0
++    movz w0, #1
++    movk w0, #0x4600, lsl #16
++    hvc #0
++    mov x15, x6
++    mov x16, x7
+ 
+     ldp x2, x1, [sp], #0x10         // Pop RegisterBuffer into x1
+     stp x15, x16, [x1], #0x10       // Store 128 bits into *RegisterBuffer
+@@ -92,7 +124,18 @@ ASM_FUNC(AsmSetVpRegister64)
+     mov x4, #0                      // IN padding to 16 byte alignment
+     mov x6, #0                      // IN InputList[0].RegisterValue.High
+ 
+-    hvc #ARM64_HYPERCALL_IMM16
++    mov x7, x6
++    mov x6, x5
++    mov x5, x4
++    mov x4, x3
++    mov x3, x2
++    mov x2, x1
++    mov x1, x0
++    movz w0, #1
++    movk w0, #0x4600, lsl #16
++    hvc #0
++    mov x15, x6
++    mov x16, x7
+ 
+     and x0, x0, #0xFFFF
+ 
+diff --git a/MsvmPkg/Sec/AArch64/SecEntry.S b/MsvmPkg/Sec/AArch64/SecEntry.S
+index 116fd2e..cb8d535 100644
+--- a/MsvmPkg/Sec/AArch64/SecEntry.S
++++ b/MsvmPkg/Sec/AArch64/SecEntry.S
+@@ -26,7 +26,18 @@ ASM_FUNC(HvInvokeDebugger)
+     mov     x2, x0                      // supplemental Code: from caller in x0
+     mov     x1, 0x1                     // reason: HV_DEBUG_INVOKE_REASON_CLOCK_WATCHDOG
+     ldr     x0, =0x000000000001000A     // hypercall input - IsFast = 1, CallCode = 0A
+-    hvc     #1
++    mov x7, x6
++    mov x6, x5
++    mov x5, x4
++    mov x4, x3
++    mov x3, x2
++    mov x2, x1
++    mov x1, x0
++    movz w0, #1
++    movk w0, #0x4600, lsl #16
++    hvc #0
++    mov x15, x6
++    mov x16, x7
+     and     x0, x0, #0xFFFF             // isolate result code
+     ret
+ 
+@@ -39,7 +50,18 @@ ASM_FUNC(SetGuestOsId)
+     mov     x4, #0                      // pad
+     mov     x5, #0x0001000000000000     // RegisterValue.Low == HvGuestOsVendorMicrosoft | HvGuestOsMicrosoftUndefined
+     mov     x6, #0                      // RegisterValue.High
+-    hvc     #1
++    mov x7, x6
++    mov x6, x5
++    mov x5, x4
++    mov x4, x3
++    mov x3, x2
++    mov x2, x1
++    mov x1, x0
++    movz w0, #1
++    movk w0, #0x4600, lsl #16
++    hvc #0
++    mov x15, x6
++    mov x16, x7
+     and     x0, x0, #0xFFFF             // isolate result
+     ret
+ 

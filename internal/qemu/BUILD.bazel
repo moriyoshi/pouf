@@ -1,0 +1,57 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+package(default_visibility = ["//visibility:public"])
+
+go_library(
+    name = "qemu",
+    srcs = glob(["*.go"], exclude = ["*_test.go"]),
+    embedsrcs = ["//internal/qemu/testdata:azure_arm64_acpi_installer.raw.gz"],
+    importpath = "pouf/internal/qemu",
+    deps = [
+        "//internal/gce/gvnic",
+        "//internal/image",
+        "//internal/network",
+        "//internal/nitro/ena",
+        "//internal/provider/azure",
+        "//internal/provider/ec2",
+        "//internal/provider/gce",
+        "//internal/report",
+        "//internal/verify",
+        "@org_golang_x_crypto//ssh",
+    ] + select({
+        "@platforms//os:linux": [
+            "//internal/gce/gvnicvfio",
+            "//internal/hyperv/storvsp",
+            "//internal/nitro/ebsvfio",
+            "//internal/nitro/enavfio",
+            "//internal/nitro/nvme",
+            "//internal/vfiouser",
+        ],
+        "//conditions:default": [],
+    }),
+)
+
+go_test(
+    name = "qemu_test",
+    srcs = [
+        "azure_arm64_tcg_test.go",
+        "azure_arm64_efi_test.go",
+        "config_test.go",
+        "guest_diagnostics_test.go",
+        "process_fence_test.go",
+        "provider_capabilities_test.go",
+        "qmp_test.go",
+    ],
+    data = [
+        "//internal/qemu/testdata:arm64_install_vmbus_acpi.S",
+        "//internal/qemu/testdata:arm64_vmbus_probe.aml",
+    ],
+    embed = [":qemu"],
+    deps = [
+        "//internal/image",
+        "//internal/provider/azure",
+        "//internal/report",
+        "//internal/testutil/efidisk",
+        "@org_golang_x_crypto//ssh",
+    ],
+)

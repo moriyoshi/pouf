@@ -1,0 +1,40 @@
+#cloud-config
+write_files:
+  - path: /usr/local/sbin/pouf-gce-byid-check
+    permissions: '0755'
+    content: |
+      #!/bin/sh
+      set -eu
+      exec > /dev/ttyS0 2>&1
+      path=/dev/disk/by-id/scsi-0Google_PersistentDisk_boot-abcdefghijklmnopqrstuvwxyz01234-part1
+      for i in $(seq 1 30); do [ -e "$path" ] && break; sleep 1; done
+      actual=$(readlink -f "$path" || true)
+      mounted=$(findmnt -n -o SOURCE /)
+      printf "Pouf root diagnostic: path=%s actual=%s mounted=%s\n" "$path" "$actual" "$mounted"
+      cat /proc/cmdline
+      grep -Fq "root=$path" /proc/cmdline
+      test "$actual" = "$(readlink -f "$mounted")"
+      printf 'POUF_GCE_BYID_BOOT_OK\n' > /dev/ttyS0
+  - path: /etc/systemd/system/pouf-gce-byid-check.service
+    content: |
+      [Unit]
+      Description=Pouf GCE persistent root check
+      After=local-fs.target systemd-udev-settle.service
+      Wants=systemd-udev-settle.service
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/local/sbin/pouf-gce-byid-check
+      [Install]
+      WantedBy=multi-user.target
+runcmd:
+  - |
+    python3 - <<'PY'
+    import pathlib,re
+    path=pathlib.Path('/boot/grub/grub.cfg')
+    data=path.read_text()
+    data,count=re.subn(r'\broot=[^\s]+', 'root=/dev/disk/by-id/scsi-0Google_PersistentDisk_boot-abcdefghijklmnopqrstuvwxyz01234-part1', data)
+    assert count, 'No root= kernel argument found in GRUB configuration'
+    path.write_text(data)
+    PY
+  - [systemctl, enable, pouf-gce-byid-check.service]
+  - [sh, -c, '(sleep 3; /sbin/reboot) &']

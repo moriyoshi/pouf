@@ -1,0 +1,11 @@
+[Unit]
+Description=Disposable Azure OVF optical media probe
+DefaultDependencies=no
+After=systemd-udevd.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'mkdir -p /run/pouf-ovf; for i in $(seq 1 50); do if mount -t iso9660 -o ro /dev/sr0 /run/pouf-ovf; then if grep -q ProvisioningSection /run/pouf-ovf/ovf-env.xml; then umount /run/pouf-ovf && echo POUF_AZURE_OVF_OK > /dev/console && exit 0; fi; umount /run/pouf-ovf; fi; sleep 1; done; exit 1'
+
+[Install]
+WantedBy=network-online.target

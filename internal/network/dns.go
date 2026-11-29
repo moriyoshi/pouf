@@ -1,0 +1,147 @@
+package network
+
+import (
+	"encoding/binary"
+	"io"
+	"net"
+	"strings"
+	"time"
+
+	"golang.org/x/net/dns/dnsmessage"
+
+	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
+)
+
+// DNS answers only local fixture records. It never calls the host resolver.
+func dnsReply(query []byte, metadata bool, provider string) []byte {
+	var request dnsmessage.Message
+	if err := request.Unpack(query); err != nil || request.Header.Response {
+		return nil
+	}
+	response := dnsmessage.Message{
+		Header:    dnsmessage.Header{ID: request.Header.ID, Response: true, Authoritative: true, RecursionDesired: request.Header.RecursionDesired},
+		Questions: request.Questions,
+	}
+	switch {
+	case request.Header.OpCode != 0:
+		response.Header.RCode = dnsmessage.RCodeNotImplemented
+	case len(request.Questions) != 1:
+		response.Header.RCode = dnsmessage.RCodeFormatError
+	default:
+		q := request.Questions[0]
+		var ip net.IP
+		switch strings.ToLower(q.Name.String()) {
+		case "gateway.pouf.internal.":
+			ip = net.ParseIP(GatewayIP)
+		case "guest.pouf.internal.", "pouf.local.":
+			ip = net.ParseIP(GuestIP)
+		case "metadata.google.internal.", "metadata.":
+			if metadata && provider == "gce" {
+				ip = net.ParseIP(MetadataIP)
+			}
+		case "metadata.pouf.internal.":
+			if metadata {
+				ip = net.ParseIP(MetadataIP)
+			}
+		}
+		if q.Class != dnsmessage.ClassINET {
+			response.Header.Authoritative = false
+			response.Header.RCode = dnsmessage.RCodeRefused
+		} else if ip == nil {
+			name := strings.ToLower(q.Name.String())
+			if strings.HasSuffix(name, ".pouf.internal.") || (metadata && provider == "gce" && strings.HasSuffix(name, ".google.internal.")) {
+				// An absent local name is negative, not a server failure: this
+				// lets resolvers continue through the DHCP search list.
+				response.Header.RCode = dnsmessage.RCodeNameError
+			} else {
+				response.Header.Authoritative = false
+				response.Header.RCode = dnsmessage.RCodeRefused
+			}
+		} else if q.Type == dnsmessage.TypeA || q.Type == dnsmessage.TypeALL {
+			var address [4]byte
+			copy(address[:], ip.To4())
+			response.Answers = []dnsmessage.Resource{{
+				Header: dnsmessage.ResourceHeader{Name: q.Name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET, TTL: 60},
+				Body:   &dnsmessage.AResource{A: address},
+			}}
+		}
+	}
+	data, err := response.Pack()
+	if err != nil {
+		return nil
+	}
+	return data
+}
+
+func (n *Network) serveDNSUDP(conn *gonet.UDPConn) {
+	buf := make([]byte, 4096)
+	for {
+		size, peer, err := conn.ReadFrom(buf)
+		if err != nil {
+			if n.ctx.Err() == nil {
+				n.fail(err)
+			}
+			return
+		}
+		n.queries.Add(1)
+		answer := dnsReply(buf[:size], n.config.Metadata != nil, n.config.MetadataProvider)
+		if answer == nil {
+			continue
+		}
+		// The guest chooses the source address. A reply that the private
+		// network cannot route is a guest packet to drop, not a host failure.
+		if udp, ok := peer.(*net.UDPAddr); !ok || !guestReplyRoutable(udp.IP) {
+			n.unroutable.Add(1)
+			continue
+		}
+		if _, err := conn.WriteTo(answer, peer); err != nil && n.ctx.Err() == nil {
+			n.fail(err)
+		}
+	}
+}
+
+func (n *Network) serveDNSTCP(listener net.Listener) {
+	for {
+		conn, err := listener.Accept()
+		if err != nil {
+			if n.ctx.Err() == nil {
+				n.fail(err)
+			}
+			return
+		}
+		if !n.track(conn) {
+			continue
+		}
+		n.goRun(func() { defer n.untrack(conn); n.dnsTCPConn(conn) })
+	}
+}
+
+func (n *Network) dnsTCPConn(conn net.Conn) {
+	for {
+		_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+		var size [2]byte
+		if _, err := io.ReadFull(conn, size[:]); err != nil {
+			return
+		}
+		length := binary.BigEndian.Uint16(size[:])
+		if length == 0 || length > 4096 {
+			return
+		}
+		query := make([]byte, int(length))
+		if _, err := io.ReadFull(conn, query); err != nil {
+			return
+		}
+		n.queries.Add(1)
+		answer := dnsReply(query, n.config.Metadata != nil, n.config.MetadataProvider)
+		if answer == nil {
+			return
+		}
+		binary.BigEndian.PutUint16(size[:], uint16(len(answer)))
+		if err := writeAll(conn, size[:]); err != nil {
+			return
+		}
+		if err := writeAll(conn, answer); err != nil {
+			return
+		}
+	}
+}

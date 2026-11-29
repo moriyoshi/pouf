@@ -1,0 +1,31 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+package(default_visibility = ["//visibility:public"])
+
+go_library(
+    name = "netvsp",
+    srcs = glob(["*.go"], exclude = ["*_test.go"]),
+    importpath = "pouf/internal/hyperv/netvsp",
+    deps = ["//internal/hyperv/vmbus"],
+)
+
+go_test(
+    name = "netvsp_test",
+    size = "small",
+    srcs = glob(["*_test.go"], exclude = ["stream_network_integration_test.go"]),
+    embed = [":netvsp"],
+)
+
+# Includes the isolated-network/SynIC integration fixture and its shared helpers.
+go_test(
+    name = "netvsp_network_test",
+    size = "medium",
+    srcs = glob(["*_test.go"]),
+    embed = [":netvsp"],
+    deps = [
+        "//internal/hyperv/synic",
+        "//internal/hyperv/vmbus",
+        "//internal/network",
+        "@com_github_insomniacslk_dhcp//dhcpv4",
+    ],
+)

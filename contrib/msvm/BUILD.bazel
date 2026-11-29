@@ -1,0 +1,35 @@
+load(":firmware.bzl", "msvm_firmware")
+load(":bundle.bzl", "msvm_x64_bundle")
+
+package(default_visibility = ["//visibility:public"])
+
+exports_files(["extract_firmware.py", "LICENSE.msvm", "package_x64_bundle.py"])
+
+msvm_firmware(name = "msvm_arm64_firmware")
+
+msvm_firmware(
+    name = "msvm_x64_firmware",
+    arch = "x64",
+    archive = "@msvm_x64_release//file",
+)
+
+msvm_x64_bundle(
+    name = "msvm_x64_tcg_bundle",
+    firmware = ":msvm_x64_firmware",
+    plugin = "//internal/qemu/testdata:vmbus_tcg_probe.so",
+    qemu = "//contrib/qemu:qemu_plugin_tcg",
+    exec_compatible_with = ["@platforms//os:linux"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+sh_test(
+    name = "firmware_archive_test",
+    srcs = ["test_extract_firmware.sh"],
+    data = ["extract_firmware.py", "test_extract_firmware.py"],
+)
+
+sh_test(
+    name = "x64_bundle_test",
+    srcs = ["test_x64_bundle.sh"],
+    data = ["package_x64_bundle.py", "test_x64_bundle.py"],
+)

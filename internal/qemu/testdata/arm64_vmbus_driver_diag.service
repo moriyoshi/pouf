@@ -1,0 +1,8 @@
+[Unit]
+Description=Pouf ARM64 VMBus diagnostic
+After=systemd-modules-load.service
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /root/pouf-hv-diagnostic.sh
+[Install]
+WantedBy=multi-user.target

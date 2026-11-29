@@ -1,0 +1,21 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+package(default_visibility = ["//visibility:public"])
+
+go_library(
+    name = "ebsvfio",
+    srcs = ["mediated_linux.go", "server_linux.go"],
+    importpath = "pouf/internal/nitro/ebsvfio",
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["//internal/nitro/nvme", "//internal/vfiouser", "@org_golang_x_sys//unix"],
+)
+
+
+go_test(
+    name = "ebsvfio_test",
+    srcs = ["mediated_linux_test.go", "mediated_worker_linux_test.go", "server_linux_test.go", "tcg_mediated_nvme_linux_test.go", "tcg_netbsd_mediated_linux_test.go", "tcg_vfio_mediated_linux_test.go"],
+    data = ["testdata/tcg_nvme_dma_arm64.s", "testdata/tcg_vfio_nvme_arm64.s"],
+    embed = [":ebsvfio"],
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["//internal/nitro/nvme", "//internal/vfiouser", "@org_golang_x_sys//unix"],
+)

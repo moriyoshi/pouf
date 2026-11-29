@@ -1,0 +1,17 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+package(default_visibility = ["//visibility:public"])
+
+go_library(
+    name = "lapic",
+    srcs = ["policy.go", "x86load.go", "x86store.go"],
+    importpath = "pouf/internal/nitro/lapic",
+    deps = ["@org_golang_x_arch//x86/x86asm"],
+)
+
+go_test(
+    name = "lapic_test",
+    size = "small",
+    srcs = ["policy_test.go", "x86load_test.go", "x86store_test.go"],
+    embed = [":lapic"],
+)

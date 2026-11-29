@@ -1,0 +1,17 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+package(default_visibility = ["//visibility:public"])
+
+go_library(
+    name = "timesync",
+    srcs = ["device.go"],
+    importpath = "pouf/internal/hyperv/timesync",
+    deps = ["//internal/hyperv/vmbus"],
+)
+
+go_test(
+    name = "timesync_test",
+    srcs = ["device_test.go"],
+    embed = [":timesync"],
+    deps = ["//internal/hyperv/vmbus"],
+)

@@ -1,0 +1,16 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+package(default_visibility = ["//visibility:public"])
+
+go_library(
+    name = "vmbus",
+    srcs = glob(["*.go"], exclude = ["*_test.go"]),
+    importpath = "pouf/internal/hyperv/vmbus",
+)
+
+go_test(
+    name = "vmbus_test",
+    size = "small",
+    srcs = glob(["*_test.go"]),
+    embed = [":vmbus"],
+)

@@ -1,0 +1,48 @@
+diff --git a/MsvmPkg/Library/HvHypercallLib/AArch64/HypercallImpl.S b/MsvmPkg/Library/HvHypercallLib/AArch64/HypercallImpl.S
+index 189d1bf..aad32ef 100644
+--- a/MsvmPkg/Library/HvHypercallLib/AArch64/HypercallImpl.S
++++ b/MsvmPkg/Library/HvHypercallLib/AArch64/HypercallImpl.S
+@@ -6,7 +6,7 @@
+ //
+ #include <AsmMacroLib.h>
+ 
+-#define ARM64_HYPERCALL_IMM16 1
++#define ARM64_HYPERCALL_IMM16 0
+ 
+ //
+ // HV_HYPERCALL_OUTPUT
+diff --git a/MsvmPkg/Library/HvHypercallLib/AArch64/HypercallImpl.masm b/MsvmPkg/Library/HvHypercallLib/AArch64/HypercallImpl.masm
+index 8ada83b..e3b1d3c 100644
+--- a/MsvmPkg/Library/HvHypercallLib/AArch64/HypercallImpl.masm
++++ b/MsvmPkg/Library/HvHypercallLib/AArch64/HypercallImpl.masm
+@@ -12,7 +12,7 @@
+     EXPORT AsmGetVpRegister
+     EXPORT AsmSetVpRegister64
+ 
+-ARM64_HYPERCALL_IMM16   equ 1
++ARM64_HYPERCALL_IMM16   equ 0
+ 
+ //
+ // HV_HYPERCALL_OUTPUT
+diff --git a/MsvmPkg/Sec/AArch64/SecEntry.S b/MsvmPkg/Sec/AArch64/SecEntry.S
+index 116fd2e..1d9836c 100644
+--- a/MsvmPkg/Sec/AArch64/SecEntry.S
++++ b/MsvmPkg/Sec/AArch64/SecEntry.S
+@@ -26,7 +26,7 @@ ASM_FUNC(HvInvokeDebugger)
+     mov     x2, x0                      // supplemental Code: from caller in x0
+     mov     x1, 0x1                     // reason: HV_DEBUG_INVOKE_REASON_CLOCK_WATCHDOG
+     ldr     x0, =0x000000000001000A     // hypercall input - IsFast = 1, CallCode = 0A
+-    hvc     #1
++    hvc     #0
+     and     x0, x0, #0xFFFF             // isolate result code
+     ret
+ 
+@@ -39,7 +39,7 @@ ASM_FUNC(SetGuestOsId)
+     mov     x4, #0                      // pad
+     mov     x5, #0x0001000000000000     // RegisterValue.Low == HvGuestOsVendorMicrosoft | HvGuestOsMicrosoftUndefined
+     mov     x6, #0                      // RegisterValue.High
+-    hvc     #1
++    hvc     #0
+     and     x0, x0, #0xFFFF             // isolate result
+     ret
+ 

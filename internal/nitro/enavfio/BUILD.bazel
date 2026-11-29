@@ -1,0 +1,19 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+package(default_visibility = ["//visibility:public"])
+
+go_library(
+    name = "enavfio",
+    srcs = ["network_linux.go", "register_worker_linux.go", "registers_linux.go", "server_linux.go"],
+    importpath = "pouf/internal/nitro/enavfio",
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["//internal/nitro/ena", "//internal/vfiouser", "@org_golang_x_sys//unix"],
+)
+
+go_test(
+    name = "enavfio_test",
+    srcs = ["mediated_linux_test.go", "msix_linux_test.go", "network_linux_test.go", "register_worker_linux_test.go", "registers_linux_test.go", "server_linux_test.go"],
+    embed = [":enavfio"],
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["//internal/nitro/ena", "//internal/vfiouser", "@org_golang_x_sys//unix"],
+)

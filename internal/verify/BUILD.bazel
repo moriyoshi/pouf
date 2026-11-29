@@ -1,0 +1,15 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+package(default_visibility = ["//visibility:public"])
+
+go_library(
+    name = "verify",
+    srcs = glob(["*.go"], exclude = ["*_test.go"]),
+    importpath = "pouf/internal/verify",
+    deps = [
+        "//internal/hyperv/vmbus",
+        "//internal/provider",
+        "//internal/report",
+        "@org_golang_x_crypto//ssh",
+    ],
+)

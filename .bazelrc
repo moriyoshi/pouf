@@ -1,0 +1,6 @@
+common --enable_bzlmod
+# QEMU uses explicitly documented host build dependencies. Record the selected
+# tools in action keys; the foreign build is local and excluded from remote use.
+build --action_env=PATH
+build --show_result=10
+test --test_output=errors

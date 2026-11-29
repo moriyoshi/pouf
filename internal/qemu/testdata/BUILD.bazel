@@ -1,0 +1,88 @@
+load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
+
+package(default_visibility = ["//visibility:public"])
+
+exports_files([
+    "azure_arm64_acpi_installer.raw.gz",
+    "arm64_hvc_guest.S",
+    "arm64_kvp_guest_diag.sh",
+    "arm64_install_vmbus_acpi.S",
+    "arm64_vmbus_probe.aml",
+    "arm64_vmbus_probe.asl",
+    "arm64_vmbus_driver_diag.service",
+    "arm64_vmbus_driver_diag.sh",
+    "arm64_vmbus_storage_diag.sh",
+    "prepare_arm64_efi_only.py",
+    "build_nitro_boot_entry.py",
+    "nitro_boot_entry_fixture.S",
+    "tcg_plugin_msvm_sec_mtrr_probe.asm",
+])
+
+# Controlled instruction fixture only; this is not an ARM64 VMBus frontend.
+cc_binary(
+    name = "arm64_hvc_tcg_probe.so",
+    srcs = ["arm64_hvc_tcg_probe.c"],
+    copts = ["-std=c11", "-Wall", "-Wextra", "-Werror"],
+    linkopts = ["-ldl", "-lm", "-pthread"],
+    linkshared = True,
+    linkstatic = True,
+    target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:aarch64"],
+    deps = [
+        "//cmd/pouf-vmbus-qemu:archive_headers",
+        "//cmd/pouf-vmbus-qemu:vmbus_archive",
+    ],
+)
+
+cc_library(
+    name = "arm64_hvc_test_source",
+    textual_hdrs = ["arm64_hvc_tcg_probe.c"],
+    deps = ["//cmd/pouf-vmbus-qemu:archive_headers"],
+)
+
+cc_test(
+    name = "arm64_net_backpressure_test",
+    srcs = ["arm64_net_backpressure_test.c"],
+    copts = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-ffunction-sections", "-fdata-sections"],
+    linkopts = ["-Wl,--gc-sections", "-pthread"],
+    target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:aarch64"],
+    deps = [":arm64_hvc_test_source"],
+)
+
+cc_library(
+    name = "plugin_test_source",
+    textual_hdrs = [
+        "tcg_plugin_vmbus_probe.c",
+        "tcg_plugin_x2apic_trampoline.h",
+    ],
+    deps = ["//cmd/pouf-vmbus-qemu:archive_headers"],
+)
+
+cc_test(
+    name = "tcg_plugin_device_backends_test",
+    srcs = ["tcg_plugin_device_backends_test.c"],
+    copts = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-ffunction-sections", "-fdata-sections"],
+    linkopts = ["-Wl,--gc-sections", "-pthread"],
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [":plugin_test_source"],
+)
+
+# Experimental diagnostic only. QEMU resolves the public plugin symbols at
+# load time; this is not a production VMBus device or a general VM frontend.
+cc_binary(
+    name = "vmbus_tcg_probe.so",
+    srcs = [
+        "tcg_plugin_vmbus_probe.c",
+        "tcg_plugin_x2apic_trampoline.h",
+    ],
+    copts = ["-std=c11", "-Wall", "-Wextra", "-Werror"],
+    linkopts = ["-ldl", "-lm", "-pthread"],
+    linkshared = True,
+    linkstatic = True,
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [
+        "//cmd/pouf-vmbus-qemu:archive_headers",
+        "//cmd/pouf-vmbus-qemu:vmbus_archive",
+    ],
+)

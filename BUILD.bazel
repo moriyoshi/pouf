@@ -1,0 +1,126 @@
+package(default_visibility = ["//visibility:public"])
+
+alias(
+    name = "pouf",
+    actual = "//cmd/pouf:pouf",
+)
+
+alias(
+    name = "qemu",
+    actual = "//contrib/qemu:qemu",
+)
+
+alias(
+    name = "pouf_msvm",
+    actual = "//cmd/pouf-msvm:pouf-msvm",
+)
+
+alias(
+    name = "msvm_arm64_firmware",
+    actual = "//contrib/msvm:msvm_arm64_firmware",
+)
+
+alias(
+    name = "msvm_x64_firmware",
+    actual = "//contrib/msvm:msvm_x64_firmware",
+)
+
+alias(
+    name = "msvm_x64_tcg_bundle",
+    actual = "//contrib/msvm:msvm_x64_tcg_bundle",
+)
+
+alias(
+    name = "qemu_tcg",
+    actual = "//contrib/qemu:qemu_tcg",
+)
+
+alias(
+    name = "qemu_plugin_tcg",
+    actual = "//contrib/qemu:qemu_plugin_tcg",
+)
+
+alias(
+    name = "qemu_plugin_arm64_tcg",
+    actual = "//contrib/qemu:qemu_plugin_arm64_tcg",
+)
+
+alias(
+    name = "vmbus_tcg_probe",
+    actual = "//internal/qemu/testdata:vmbus_tcg_probe.so",
+)
+
+alias(
+    name = "qemu_api_check",
+    actual = "//contrib/qemu:qemu_api_check",
+)
+
+alias(
+    name = "qemu_hyperv_tcg",
+    actual = "//contrib/qemu:qemu_hyperv_tcg",
+)
+
+alias(
+    name = "vmbus_archive",
+    actual = "//cmd/pouf-vmbus-qemu:vmbus_archive",
+)
+
+test_suite(
+    name = "vmbus_tests",
+    tests = [
+        "//cmd/pouf-vmbus-qemu:abi_test",
+        "//cmd/pouf-vmbus-qemu:build_tools_test",
+        "//cmd/pouf-vmbus-qemu:storage_pump_test",
+        "//internal/hyperv/kvp:kvp_test",
+        "//internal/hyperv/netvsp:netvsp_test",
+        "//internal/hyperv/netvsp:netvsp_network_test",
+        "//internal/hyperv/shutdown:shutdown_test",
+        "//internal/hyperv/storvsp:storvsp_test",
+        "//internal/hyperv/synic:synic_test",
+        "//internal/hyperv/timesync:timesync_test",
+        "//internal/hyperv/vmbus:vmbus_test",
+        "//internal/qemu/testdata:tcg_plugin_device_backends_test",
+    ],
+)
+
+alias(
+    name = "qemu_nitro_tcg",
+    actual = "//contrib/qemu:qemu_nitro_tcg",
+)
+
+# The same TCG bundle contains both experimental PCI network devices.
+alias(
+    name = "qemu_gce_tcg",
+    actual = "//contrib/qemu:qemu_nitro_tcg",
+)
+
+alias(
+    name = "qemu_provider_arm64_tcg",
+    actual = "//contrib/qemu:qemu_provider_arm64_tcg",
+)
+
+alias(
+    name = "ena_archive",
+    actual = "//cmd/pouf-ena-qemu:ena_archive",
+)
+
+test_suite(
+    name = "ena_tests",
+    tests = [
+        "//internal/nitro/ena:ena_test",
+        "//cmd/pouf-ena-qemu:abi_test",
+    ],
+)
+
+test_suite(
+    name = "nitro_lapic_tests",
+    tests = ["//internal/nitro/lapic:lapic_test"],
+)
+
+test_suite(
+    name = "gvnic_tests",
+    tests = [
+        "//internal/gce/gvnic:gvnic_test",
+        "//cmd/pouf-ena-qemu:gvnic_abi_test",
+    ],
+)

@@ -1,0 +1,16 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+package(default_visibility = ["//visibility:public"])
+
+go_library(
+    name = "ena",
+    srcs = glob(["*.go"], exclude = ["*_test.go"]),
+    importpath = "pouf/internal/nitro/ena",
+)
+
+go_test(
+    name = "ena_test",
+    size = "small",
+    srcs = glob(["*_test.go"]),
+    embed = [":ena"],
+)

@@ -1,0 +1,22 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+package(default_visibility = ["//visibility:public"])
+
+go_library(
+    name = "storvsp",
+    srcs = glob(["*.go"], exclude = ["*_test.go"]),
+    importpath = "pouf/internal/hyperv/storvsp",
+    deps = [
+        "//internal/hyperv/vmbus",
+        "//internal/image",
+        "@org_golang_x_sys//unix",
+    ],
+)
+
+go_test(
+    name = "storvsp_test",
+    size = "small",
+    srcs = glob(["*_test.go"]),
+    embed = [":storvsp"],
+    deps = ["//internal/hyperv/synic", "//internal/hyperv/vmbus", "//internal/image", "@org_golang_x_sys//unix"],
+)

@@ -1,0 +1,18 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+package(default_visibility = ["//visibility:public"])
+
+config_setting(
+    name = "linux_arm64",
+    constraint_values = ["@platforms//os:linux", "@platforms//cpu:aarch64"],
+)
+
+go_library(
+    name = "msvmcli",
+    srcs = ["cli.go", "platform_linux_arm64.go", "platform_other.go"],
+    importpath = "pouf/internal/msvmcli",
+    deps = select({
+        ":linux_arm64": ["//internal/hyperv/msvm", "//internal/provider/azure"],
+        "//conditions:default": [],
+    }),
+)

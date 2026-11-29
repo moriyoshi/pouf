@@ -1,0 +1,17 @@
+load("@rules_go//go:def.bzl", "go_binary", "go_library")
+
+package(default_visibility = ["//visibility:public"])
+
+go_library(
+    name = "pouf_msvm_lib",
+    srcs = ["main.go"],
+    importpath = "pouf/cmd/pouf-msvm",
+    target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:aarch64"],
+    deps = ["//internal/msvmcli"],
+)
+
+go_binary(
+    name = "pouf-msvm",
+    embed = [":pouf_msvm_lib"],
+    target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:aarch64"],
+)

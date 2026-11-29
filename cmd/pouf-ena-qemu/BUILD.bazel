@@ -1,0 +1,67 @@
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
+load("@rules_go//go:def.bzl", "go_binary")
+
+package(default_visibility = ["//visibility:public"])
+
+exports_files(["pouf_ena.h"])
+
+cc_library(
+    name = "public_abi",
+    hdrs = ["pouf_ena.h"],
+    includes = ["."],
+)
+
+go_binary(
+    name = "ena_archive",
+    srcs = ["main.go", "gvnic.go", "lapic.go", "callbacks.c", "pouf_ena.h"],
+    basename = "libpouf_ena",
+    cdeps = [":public_abi"],
+    cgo = True,
+    importpath = "pouf/cmd/pouf-ena-qemu",
+    linkmode = "c-archive",
+    out = "libpouf_ena.a",
+    pure = "off",
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["//internal/gce/gvnic", "//internal/nitro/ena", "//internal/nitro/lapic"],
+)
+
+filegroup(
+    name = "archive_header",
+    srcs = [":ena_archive"],
+    output_group = "cgo_exports",
+)
+
+genrule(
+    name = "export_header",
+    srcs = [":archive_header"],
+    outs = ["abi/libpouf_ena.h"],
+    cmd = 'cp "$(location :archive_header)" "$@"',
+)
+
+cc_library(
+    name = "archive_headers",
+    hdrs = [":export_header"],
+    includes = ["abi"],
+    deps = [":public_abi"],
+)
+
+cc_test(
+    name = "abi_test",
+    size = "small",
+    srcs = ["testdata/abi_harness.c"],
+    copts = ["-std=c11", "-Wall", "-Wextra", "-Werror"],
+    linkopts = ["-ldl", "-lm", "-pthread"],
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [":ena_archive", ":archive_headers"],
+)
+
+cc_test(
+    name = "gvnic_abi_test",
+    size = "small",
+    srcs = ["testdata/gvnic_harness.c"],
+    copts = ["-std=c11", "-Wall", "-Wextra", "-Werror"],
+    linkopts = ["-ldl", "-lm", "-pthread"],
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [":ena_archive", ":archive_headers"],
+)

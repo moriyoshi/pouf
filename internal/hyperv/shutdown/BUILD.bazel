@@ -1,0 +1,17 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+package(default_visibility = ["//visibility:public"])
+
+go_library(
+    name = "shutdown",
+    srcs = ["device.go"],
+    importpath = "pouf/internal/hyperv/shutdown",
+    deps = ["//internal/hyperv/vmbus"],
+)
+
+go_test(
+    name = "shutdown_test",
+    srcs = ["device_test.go"],
+    embed = [":shutdown"],
+    deps = ["//internal/hyperv/vmbus"],
+)

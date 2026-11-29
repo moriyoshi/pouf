@@ -1,0 +1,6 @@
+/bin/
+/.pouf/
+
+/bazel-*
+__pycache__/
+/.agents-workspace/

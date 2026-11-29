@@ -1,0 +1,66 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+package(default_visibility = ["//visibility:public"])
+
+exports_files(["testdata/efi_pci_nvme_probe.bin"])
+
+go_library(
+    name = "msvmx64",
+    srcs = ["bundle.go", "efi_arch.go", "provision.go", "reprovision.go", "run.go", "shutdown.go"] + select({
+        "@platforms//os:linux": ["external_msi_linux.go", "qemu_process_linux.go"],
+        "//conditions:default": ["external_msi_other.go", "qemu_process_other.go"],
+    }),
+    embedsrcs = ["pci_root_q35.aml", "q35_ecam_reservation.aml", "q35_msi_reservation.aml"],
+    importpath = "pouf/internal/msvmx64",
+    deps = [
+        "//internal/hyperv/storvsp",
+        "//internal/hyperv/synic",
+        "//internal/hyperv/vmbus",
+        "//internal/image",
+        "//internal/network",
+        "//internal/provider/azure",
+        "//internal/report",
+        "//internal/verify",
+        "@org_golang_x_crypto//ssh",
+    ] + select({
+        "@platforms//os:linux": ["//internal/vfiouser", "@org_golang_x_sys//unix"],
+        "//conditions:default": [],
+    }),
+)
+
+go_test(
+    name = "msvmx64_test",
+    srcs = ["bundle_test.go", "efi_arch_test.go", "provision_test.go", "reprovision_test.go", "run_integration_test.go", "run_test.go", "shutdown_test.go", "smp_boot_control_integration_test.go", "smp_initramfs_integration_test.go"] + select({
+        "@platforms//os:linux": ["external_msi_linux_test.go", "qemu_process_linux_test.go"],
+        "//conditions:default": [],
+    }),
+    embed = [":msvmx64"],
+    data = [
+        "testdata/netbsd_scsi_probe.c",
+        "testdata/efi_high_ram_probe.asm",
+        "testdata/efi_high_ram_probe.bin",
+        "testdata/efi_high_ram_probe_8192.bin",
+        "testdata/efi_pci_nvme_probe.asm",
+        "testdata/efi_pci_nvme_probe.bin",
+        "testdata/pci_root_probe.asl",
+        "testdata/q35_ecam_reservation.asl",
+        "testdata/q35_msi_reservation.asl",
+        "//internal/hyperv/synic:msvm_x64_bootstrap/2048-q35-probe.bin",
+        "//internal/hyperv/synic:msvm_x64_bootstrap/1024-q35-probe.bin",
+        "//internal/hyperv/synic:msvm_x64_bootstrap/3072-q35-probe.bin",
+        "//internal/hyperv/synic:msvm_x64_bootstrap/4096-q35-probe.bin",
+        "//internal/hyperv/synic:msvm_x64_bootstrap/6144-q35-probe.bin",
+        "//internal/hyperv/synic:msvm_x64_bootstrap/8192-q35-probe.bin",
+        "//internal/qemu/testdata:tcg_plugin_msvm_sec_mtrr_probe.asm",
+    ],
+    deps = [
+        "//internal/network",
+        "//internal/provider/azure",
+        "//internal/testutil/efidisk",
+        "//internal/verify",
+        "@org_golang_x_crypto//ssh",
+    ] + select({
+        "@platforms//os:linux": ["//internal/vfiouser"],
+        "//conditions:default": [],
+    }),
+)
