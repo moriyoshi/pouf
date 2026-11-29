@@ -8,14 +8,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 	"time"
 
 	"pouf/internal/image"
 	"pouf/internal/provider/gce"
 	"pouf/internal/report"
-	"pouf/internal/verify"
 )
 
 func startupIntegrationConfig(t *testing.T, user string) Config {
@@ -110,64 +108,4 @@ POUF_FIXTURE`, "test -x /usr/bin/google_metadata_script_runner", "systemctl is-e
 		t.Fatal(err)
 	}
 	t.Logf("Prepared explicit native-runner fixture: %s; source unchanged; package SHA-256=%s", output, digest)
-}
-
-func TestGCEStartupScriptIntegration(t *testing.T) {
-	path, user := os.Getenv("POUF_GCE_STARTUP_IMAGE"), os.Getenv("POUF_CLOUD_INIT_USER")
-	if os.Getenv("POUF_INTEGRATION") != "1" || path == "" || user == "" {
-		t.Skip("set POUF_INTEGRATION, POUF_GCE_STARTUP_IMAGE, and POUF_CLOUD_INIT_USER")
-	}
-	cfg := startupIntegrationConfig(t, user)
-	cfg.VerifyStartupScript = true
-	for _, mode := range []string{"success", "script-failure", "project-fallback"} {
-		t.Run(mode, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-			defer cancel()
-			info, err := image.Inspect(ctx, path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			script := "#!/bin/sh\nset -eu\nprintf native > /var/tmp/pouf-native-startup\n"
-			if mode == "script-failure" {
-				script += "# A forwarded line must not forge the runner outcome.\necho 'startup-script exit status 0'\nexit 7\n"
-			}
-			initial := gce.Update{InstanceAttributes: map[string]*string{"startup-script": &script}}
-			if mode == "project-fallback" {
-				initial = gce.Update{ProjectAttributes: map[string]*string{"startup-script": &script}}
-			}
-			r, err := Run(ctx, RunOptions{Image: info, Config: cfg, OutputRoot: t.TempDir(), GCEMetadata: gce.Config{Initial: initial}, AssertCommands: []string{"test \"$(cat /var/tmp/pouf-native-startup)\" = native"}})
-			if r == nil {
-				t.Fatal(err)
-			}
-			want := report.Passed
-			if mode == "script-failure" {
-				want = report.Failed
-			}
-			if r.Status != want || (err == nil) != (want == report.Passed) {
-				t.Fatalf("startup validation: %v status=%s checks=%+v directory=%s", err, r.Status, r.Checks, r.Directory)
-			}
-			if r.Scope != "gce-startup-script" || r.StartupScriptSHA256 == "" || r.StartupScriptEvidence == "" {
-				t.Fatalf("startup scope/evidence missing: %+v", r)
-			}
-			data, readErr := os.ReadFile(filepath.Join(r.Directory, r.StartupScriptEvidence))
-			if readErr != nil {
-				t.Fatal(readErr)
-			}
-			var evidence verify.StartupEvidence
-			if err := json.Unmarshal(data, &evidence); err != nil {
-				t.Fatal(err)
-			}
-			if evidence.BootID != r.Boots[0].BootID || evidence.InvocationID == "" || !evidence.JournalComplete {
-				t.Fatalf("stale or missing native evidence: %s", data)
-			}
-			// Legacy runners report unit success even when the script failed.
-			if mode == "script-failure" && (evidence.ExitStatus != 0 || len(evidence.Failures) == 0) {
-				t.Fatalf("native failure evidence lost: %s", data)
-			}
-			if strings.Contains(string(data), "printf native") {
-				t.Fatal("startup script contents leaked into evidence")
-			}
-			t.Logf("native startup %s: script=%s unit_exit=%d runner_version=%s", mode, want, evidence.ExitStatus, evidence.RunnerVersion)
-		})
-	}
 }

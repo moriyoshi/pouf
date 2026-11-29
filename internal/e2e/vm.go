@@ -24,7 +24,7 @@ type vmState int
 const (
 	vmDefined vmState = iota
 	vmRunning         // ready and held; sh is valid
-	vmStopped         // the run finished (after stop, teardown or a failed start)
+	vmStopped         // the run finished (after stop, run, teardown or a failed start)
 )
 
 // vmValue is a VM definition and, once started, its run. The Starlark thread
@@ -47,12 +47,15 @@ type vmValue struct {
 	releaseErr error
 	started    bool
 
-	held     qemu.HeldGuest
-	holdCtx  context.Context
-	rep      *report.Report
-	runErr   error
-	timedOut atomic.Bool
-	cancel   context.CancelFunc
+	held    qemu.HeldGuest
+	holdCtx context.Context
+	// metadataSocket is the GCE metadata control socket; the run goroutine
+	// sets it before Hold is entered.
+	metadataSocket string
+	rep            *report.Report
+	runErr         error
+	timedOut       atomic.Bool
+	cancel         context.CancelFunc
 }
 
 // bVM implements vm(name, image, args, profile, config, overlay).
@@ -124,12 +127,6 @@ func (h *Harness) bVM(args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Va
 	} else if cfg.Network == "overlay" {
 		return nil, fmt.Errorf("vm %q: --network overlay:%s needs an overlay() value; pass overlay=", name, cfg.Overlay)
 	}
-	if !cfg.VerificationEnabled() {
-		return nil, fmt.Errorf("vm %q: the harness holds each guest after provisioning verification, so the options must enable it (pass --verify-provisioning with --ssh-user, or use a profile or config file that does)", name)
-	}
-	if cfg.VerifyReprovisioning {
-		return nil, fmt.Errorf("vm %q: --verify-reprovisioning cannot be combined with a held session", name)
-	}
 	if cfg.EgressEnabled() && !h.opts.AllowInternet {
 		return nil, fmt.Errorf("vm %q: --egress public contacts real networks; pass --allow-internet to pouf-e2e to permit it", name)
 	}
@@ -144,7 +141,7 @@ func (h *Harness) bVM(args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Va
 func (v *vmValue) String() string { return "vm(" + v.name + ")" }
 
 func (v *vmValue) AttrNames() []string {
-	return []string{"name", "ip", "dir", "sh", "report", "serial"}
+	return []string{"name", "ip", "dir", "sh", "report", "serial", "error", "metadata_update"}
 }
 
 func (v *vmValue) Attr(name string) (starlark.Value, error) {
@@ -169,6 +166,10 @@ func (v *vmValue) Attr(name string) (starlark.Value, error) {
 		return builtin("vm.report", v.bReport), nil
 	case "serial":
 		return builtin("vm.serial", v.bSerial), nil
+	case "error":
+		return builtin("vm.error", v.bError), nil
+	case "metadata_update":
+		return builtin("vm.metadata_update", v.bMetadataUpdate), nil
 	}
 	return nil, nil
 }
@@ -257,13 +258,14 @@ func (v *vmValue) bSh(args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Va
 	return d, nil
 }
 
-// bReport implements vm.report(): report.json as a dict, valid after stop.
+// bReport implements vm.report(): report.json as a dict, valid once the run
+// has finished (after stop or run).
 func (v *vmValue) bReport(args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 	if err := starlark.UnpackArgs("vm.report", args, kwargs); err != nil {
 		return nil, err
 	}
 	if v.state != vmStopped {
-		return nil, fmt.Errorf("vm %q: report() is available after stop()", v.name)
+		return nil, fmt.Errorf("vm %q: report() is available after stop() or run()", v.name)
 	}
 	dir, err := v.runDir()
 	if err != nil {
@@ -298,10 +300,27 @@ func (v *vmValue) bSerial(args starlark.Tuple, kwargs []starlark.Tuple) (starlar
 	return starlark.String(data), nil
 }
 
-// launch starts the run in the background. The run's context ends after the
-// invocation's timeout unless the guest becomes ready first; a ready guest is
-// bounded by the harness's hold limit instead.
-func (v *vmValue) launch() {
+// bError implements vm.error(): the run's error text, or None if the run
+// returned no error. Valid once the run has finished. A failed report usually
+// comes with an error; the report says which checks failed.
+func (v *vmValue) bError(args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	if err := starlark.UnpackArgs("vm.error", args, kwargs); err != nil {
+		return nil, err
+	}
+	if v.state != vmStopped {
+		return nil, fmt.Errorf("vm %q: error() is available after stop() or run()", v.name)
+	}
+	if v.runErr == nil {
+		return starlark.None, nil
+	}
+	return starlark.String(v.runErr.Error()), nil
+}
+
+// launch starts the run in the background. With hold, the run's context ends
+// after the invocation's timeout unless the guest becomes ready first; a
+// ready guest is bounded by the harness's hold limit instead. Without hold
+// (run()), the timeout bounds the whole run, as for pouf check.
+func (v *vmValue) launch(hold bool) {
 	h := v.h
 	ctx, cancel := context.WithCancel(h.ctx)
 	v.cancel = cancel
@@ -319,6 +338,14 @@ func (v *vmValue) launch() {
 		opts.Image = info
 		if v.ov != nil {
 			opts.AttachNetwork = v.ov.attacher
+		}
+		opts.OnMetadataReady = func(path string) { v.metadataSocket = path }
+		if !hold {
+			v.rep, v.runErr = h.opts.Run(ctx, opts)
+			if v.timedOut.Load() && v.runErr != nil {
+				v.runErr = fmt.Errorf("%w (timed out after %s)", v.runErr, v.inv.Timeout)
+			}
+			return
 		}
 		opts.Hold = func(hctx context.Context, g qemu.HeldGuest) error {
 			timer.Stop()
@@ -413,11 +440,18 @@ func (h *Harness) bStart(args starlark.Tuple, kwargs []starlark.Tuple) (starlark
 		if v.started {
 			return nil, fmt.Errorf("start: vm %q was already started", v.name)
 		}
+		cfg := v.inv.Opts.Config
+		if !cfg.VerificationEnabled() {
+			return nil, fmt.Errorf("start: vm %q: start() holds each guest after provisioning verification, so the options must enable it (pass --verify-provisioning with --ssh-user, or use a profile or config file that does); use run() for a run without a held session", v.name)
+		}
+		if cfg.VerifyReprovisioning {
+			return nil, fmt.Errorf("start: vm %q: --verify-reprovisioning cannot be combined with a held session; use run()", v.name)
+		}
 	}
 	for _, v := range vms {
 		v.started = true
 		h.logf("• starting vm %s", v.name)
-		v.launch()
+		v.launch(true)
 	}
 	type outcome struct {
 		v     *vmValue
@@ -521,6 +555,35 @@ func (h *Harness) bStop(args starlark.Tuple, kwargs []starlark.Tuple) (starlark.
 	}
 	if len(errs) > 0 {
 		return nil, fmt.Errorf("stop: %w", errors.Join(errs...))
+	}
+	return starlark.None, nil
+}
+
+// bRun implements run(*vms): boot all concurrently without holding them and
+// wait for every run to finish. It does not judge the outcome: the scenario
+// asserts on report() and error(), so expected failures can be tested.
+func (h *Harness) bRun(args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	vms, err := vmValues("run", args, kwargs)
+	if err != nil {
+		return nil, err
+	}
+	for _, v := range vms {
+		if v.started {
+			return nil, fmt.Errorf("run: vm %q was already started", v.name)
+		}
+	}
+	for _, v := range vms {
+		v.started = true
+		h.logf("• running vm %s", v.name)
+		v.launch(false)
+	}
+	for _, v := range vms {
+		<-v.done
+		v.state = vmStopped
+		h.logf("• vm %s finished: report status %s", v.name, statusOf(v.rep))
+	}
+	if err := h.ctx.Err(); err != nil {
+		return nil, fmt.Errorf("run: %w", err)
 	}
 	return starlark.None, nil
 }

@@ -85,7 +85,7 @@ vm("a", "g", args = ["--arch", arch])`, nil, []string{"qemu qemu-system-x86_64",
 		{"explicit binary from the environment", `q = getenv("POUF_QEMU", "")
 vm("a", "g", args = ["--qemu-binary", q])`, map[string]string{"POUF_QEMU": "/bazel/qemu"}, []string{"qemu /bazel/qemu", "qemu-img qemu-img"}},
 		{"a computed binary is not mistaken for the next literal", `q = "x"
-vm("a", "g", args = ["--qemu-binary", q, "--accel", "tcg"])`, nil, []string{"qemu qemu-system-x86_64", "qemu-img qemu-img"}},
+vm("a", "g", args = ["--qemu-binary", q, "--accel", "tcg"])`, nil, []string{"qemu-img qemu-img"}},
 		{"kvm", `vm("a", "g", args = ["--accel", "kvm"])`, nil, []string{"qemu qemu-system-x86_64", "qemu-img qemu-img", "kvm /dev/kvm"}},
 		{"tcg needs no kvm", `vm("a", "g", args = ["--accel", "tcg"])`, nil, []string{"qemu qemu-system-x86_64", "qemu-img qemu-img"}},
 	}
@@ -197,5 +197,54 @@ func TestPreflightReportsBadScenarios(t *testing.T) {
 	}
 	if _, err := Preflight([]string{filepath.Join(t.TempDir(), "missing.star")}, fakeHost{arch: "amd64"}.probes()); err == nil {
 		t.Fatal("a missing file must be reported")
+	}
+}
+
+func TestPreflightSkipsScenariosThatCertainlySkip(t *testing.T) {
+	kvm := writeScenario(t, "kvm.star", `qemu = require_env("POUF_X_QEMU")
+image = require_env("POUF_X_IMAGE")
+g = vm("g", image, args = ["--accel", "kvm", "--egress", "public", "--qemu-binary", qemu])
+run(g)
+`)
+	late := writeScenario(t, "late.star", `g = vm("g", "img", args = ["--accel", "kvm"])
+image = require_env("POUF_X_IMAGE")
+`)
+	cond := writeScenario(t, "cond.star", `if HOST_ARCH == "amd64":
+    require_env("POUF_X_IMAGE")
+g = vm("g", "img", args = ["--accel", "kvm"])
+`)
+	host := fakeHost{paths: map[string]bool{"qemu-system-x86_64": true, "qemu-img": true}, arch: "amd64", env: map[string]string{"POUF_X_QEMU": "/opt/q"}}
+	results, err := Preflight([]string{kvm}, host.probes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 0 {
+		t.Fatalf("a scenario that skips on POUF_X_IMAGE was probed: %+v", results)
+	}
+	// A require_env after a vm() call, or inside an if, does not decide.
+	for _, p := range []string{late, cond} {
+		results, err := Preflight([]string{p}, host.probes())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := reqSet(t, results)["kvm /dev/kvm"]; !ok {
+			t.Errorf("%s: kvm not required: %+v", filepath.Base(p), results)
+		}
+	}
+	host.env["POUF_X_IMAGE"] = "/img"
+	results, err = Preflight([]string{kvm}, host.probes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := reqSet(t, results)
+	for _, want := range []string{"kvm /dev/kvm", "internet", "qemu-img qemu-img"} {
+		if _, ok := got[want]; !ok {
+			t.Errorf("with the variables set, %s is not required: %+v", want, results)
+		}
+	}
+	// The emulator comes from POUF_X_QEMU at run time: the scan cannot see
+	// it, and the default emulator is not the subject.
+	if _, ok := got["qemu qemu-system-x86_64"]; ok {
+		t.Errorf("the default emulator was probed for a computed --qemu-binary: %+v", results)
 	}
 }

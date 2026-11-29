@@ -206,6 +206,8 @@ func TestPredeclaredNamesInSync(t *testing.T) {
 
 func TestScenariosParse(t *testing.T) {
 	matches, err := filepath.Glob("../../e2e/scenarios/*.star")
+	libs, _ := filepath.Glob("../../e2e/scenarios/lib/*.star")
+	matches = append(matches, libs...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,5 +227,107 @@ func TestScenariosParse(t *testing.T) {
 				t.Fatalf("preflight scan: %v", err)
 			}
 		})
+	}
+}
+
+func TestFileAndHostHelpers(t *testing.T) {
+	src := `d = temp_dir()
+p = write_file(d + "/sub/user-data", "#cloud-config\n", mode = 0o600)
+assert_eq(read_file(p), "#cloud-config\n")
+assert_true(path_exists(p))
+assert_true(not path_exists(d + "/absent"))
+assert_eq(file_sha256(p), "88c95955b024402aa9572b663f7eeb134f01343bb92af27b50e97e72b22c565f")
+assert_true(which("sh") != "")
+assert_eq(which("pouf-no-such-tool"), "")
+k = ssh_public_key()
+assert_true(k.startswith("ssh-ed25519 "), k)
+assert_true(k != ssh_public_key(), "keys must be fresh")
+`
+	err, out, h := runSource(t, src, nil)
+	if err != nil {
+		t.Fatalf("scenario: %v\n%s", err, out)
+	}
+	info, err := os.Stat(filepath.Join(h.opts.Dir, "tmp", "001", "sub", "user-data"))
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("written file: %v %v", info, err)
+	}
+	for name, tc := range map[string]struct{ src, want string }{
+		"outside":   {`write_file("/tmp/pouf-e2e-escape", "x")`, "outside the scenario directory"},
+		"traversal": {`write_file(temp_dir() + "/../../../escape", "x")`, "outside the scenario directory"},
+		"root":      {`write_file(temp_dir() + "/../..", "x")`, "outside the scenario directory"},
+		"bad mode":  {`write_file(temp_dir() + "/f", "x", mode = 0o4755)`, "not a permission mode"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err, _, _ := runSource(t, tc.src, nil)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestLoadSharesHelpers(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "lib"), 0o755)
+	os.WriteFile(filepath.Join(dir, "lib", "a.star"), []byte(`load("b.star", "base")
+def args(user):
+    return base + ["--ssh-user", user]
+ARCH = HOST_ARCH
+`), 0o644)
+	os.WriteFile(filepath.Join(dir, "lib", "b.star"), []byte(`base = ["--verify-provisioning", "--arch", "amd64", "--boot", "bios"]
+FIRMWARE = "/fw/CODE.fd"  # only scanned by preflight
+`), 0o644)
+	main := filepath.Join(dir, "s.star")
+	os.WriteFile(main, []byte(`load("lib/a.star", "args", "ARCH")
+assert_eq(args("u"), ["--verify-provisioning", "--arch", "amd64", "--boot", "bios", "--ssh-user", "u"])
+assert_eq(ARCH, HOST_ARCH)
+vm("g", "img", args = args("u"))
+`), 0o644)
+	if err := Check(main); err != nil {
+		t.Fatalf("check: %v", err)
+	}
+	art := filepath.Join(dir, "art")
+	os.MkdirAll(art, 0o755)
+	f := newFakeRunner(t)
+	opts := Options{Dir: art}
+	f.options(&opts)
+	if err := New(opts).RunFile(context.Background(), main); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	// Preflight sees the firmware literal in the loaded module.
+	src, _ := os.ReadFile(main)
+	sc, err := scanScenario(main, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sc.usesVM || len(sc.firmware) != 1 || sc.firmware[0] != "/fw/CODE.fd" || len(sc.archs) == 0 || sc.archs[0] != "amd64" {
+		t.Fatalf("scan of loaded modules: %+v", sc)
+	}
+
+	for name, tc := range map[string]struct{ src, want string }{
+		"missing name":   {`load("lib/b.star", "nope")`, "does not define nope"},
+		"missing module": {`load("lib/none.star", "x")`, "no such file"},
+		"absolute":       {`load("/etc/x.star", "x")`, "relative path"},
+		"not star":       {`load("lib/b.txt", "x")`, ".star file"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := filepath.Join(dir, "bad.star")
+			os.WriteFile(p, []byte(tc.src+"\n"), 0o644)
+			if err := Check(p); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("check error %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestLoadCycle(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "a.star"), []byte("load(\"b.star\", \"y\")\nx = 1\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "b.star"), []byte("load(\"a.star\", \"x\")\ny = 2\n"), 0o644)
+	art := filepath.Join(dir, "art")
+	os.MkdirAll(art, 0o755)
+	err := New(Options{Dir: art}).RunFile(context.Background(), filepath.Join(dir, "a.star"))
+	if err == nil || !strings.Contains(err.Error(), "cycle") {
+		t.Fatalf("error %v, want a cycle", err)
 	}
 }

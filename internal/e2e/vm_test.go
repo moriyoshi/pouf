@@ -97,6 +97,14 @@ func (f *fakeRunner) run(ctx context.Context, opts qemu.RunOptions) (*report.Rep
 		return finish(errors.New("guest never became reachable"))
 	}
 	r.Add("qemu-start", report.Passed, true, "started")
+	if opts.Hold == nil {
+		// run(): no held session; failAfter makes the report failed.
+		if f.failAfter[name] {
+			r.Add("workload-1", report.Failed, true, "exit status 7")
+			return finish(errors.New("workload-1 failed"))
+		}
+		return finish(nil)
+	}
 	g := &fakeGuest{dir: dir, snap: network.Snapshot{GuestIP: "10.0.0." + fmt.Sprint(len(f.guests)+2), Overlay: opts.Config.Overlay}, exec: f.exec[name]}
 	f.mu.Lock()
 	f.guests[name] = g
@@ -209,8 +217,6 @@ func TestVMStateIsEnforced(t *testing.T) {
 func TestVMDefinitionErrors(t *testing.T) {
 	f := newFakeRunner(t)
 	for name, tc := range map[string]struct{ src, want string }{
-		"no verification": {`vm("a", "g", args = ["--arch", "amd64", "--expect-serial", "login:"])`, "must enable it"},
-		"reprovisioning":  {`vm("a", "g", args = ["--verify-provisioning", "--verify-reprovisioning", "--ssh-user", "u", "--arch", "amd64"])`, "reprovision"},
 		"duplicate name": {`vm("a", "g", args = ` + vmList + `)
 vm("a", "g", args = ` + vmList + `)`, "duplicate vm name"},
 		"reserved name":   {`vm("gateway", "g", args = ` + vmList + `)`, "reserved"},
@@ -439,5 +445,85 @@ func TestReadJSONLinesIgnoresAnUnterminatedRecord(t *testing.T) {
 	os.WriteFile(path, []byte("not json\n"), 0o644)
 	if _, err := readJSONLines(path); err == nil {
 		t.Fatal("a corrupt record must be an error")
+	}
+}
+
+func TestStartNeedsAHoldableRun(t *testing.T) {
+	f := newFakeRunner(t)
+	for name, tc := range map[string]struct{ src, want string }{
+		"no verification": {`a = vm("a", "g", args = ["--arch", "amd64", "--expect-serial", "login:"])
+start(a)`, "must enable it"},
+		"reprovisioning": {`a = vm("a", "g", args = ["--verify-provisioning", "--verify-reprovisioning", "--ssh-user", "u", "--arch", "amd64"])
+start(a)`, "use run()"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err, _, _ := runSource(t, tc.src, f.options)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error %v, want %q", err, tc.want)
+			}
+		})
+	}
+	if len(f.order) != 0 {
+		t.Fatalf("a rejected start() booted %v", f.order)
+	}
+}
+
+func TestRunDoesNotJudgeTheOutcome(t *testing.T) {
+	f := newFakeRunner(t)
+	f.failAfter["bad"] = true
+	src := `serial = vm("serial", "g", args = ["--arch", "amd64", "--expect-serial", "login:"])
+bad = vm("bad", "g", args = ` + vmList + ` + ["--assert-command", "exit 7"])
+run(serial, bad)
+assert_eq(serial.report()["status"], "passed")
+assert_eq(serial.error(), None)
+assert_eq(bad.report()["status"], "failed")
+assert_contains(bad.error(), "workload-1")
+checks = {c["name"]: c["status"] for c in bad.report()["checks"]}
+assert_eq(checks["workload-1"], "failed")
+assert_true(bad.dir.endswith("run-bad"))
+`
+	err, out, _ := runSource(t, src, f.options)
+	if err != nil {
+		t.Fatalf("scenario: %v\n%s", err, out)
+	}
+	for _, name := range []string{"serial", "bad"} {
+		if f.opts[name].Hold != nil {
+			t.Errorf("%s: run() set Hold", name)
+		}
+		if f.holdCalls[name] != 0 {
+			t.Errorf("%s: held %d times", name, f.holdCalls[name])
+		}
+	}
+}
+
+func TestRunErrors(t *testing.T) {
+	f := newFakeRunner(t)
+	def := `a = vm("a", "g", args = ` + vmList + `)
+`
+	for name, tc := range map[string]struct{ src, want string }{
+		"run twice":       {def + "run(a)\nrun(a)", "already started"},
+		"start after run": {def + "run(a)\nstart(a)", "already started"},
+		"sh after run":    {def + "run(a)\na.sh(\"true\")", "has been stopped"},
+		"error before":    {def + "a.error()", "after stop() or run()"},
+		"metadata after":  {def + "run(a)\na.metadata_update({})", "has been stopped"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err, _, _ := runSource(t, tc.src, f.options)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestMetadataUpdateNeedsGCE(t *testing.T) {
+	f := newFakeRunner(t)
+	src := `a = vm("a", "g", args = ` + vmList + `)
+start(a)
+a.metadata_update({"instance_attributes": {"k": "v"}})
+`
+	err, _, _ := runSource(t, src, f.options)
+	if err == nil || !strings.Contains(err.Error(), "needs GCE metadata") {
+		t.Fatalf("error %v", err)
 	}
 }

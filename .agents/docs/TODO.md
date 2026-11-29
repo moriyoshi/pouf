@@ -100,6 +100,26 @@ of `JOURNAL.md`.
 - [ ] **vfio-user-msix-pba-fidelity**: QEMU 11.1.3 handles MSI-X table writes locally and forwards neither a remask table write nor a vfio-user `MASK` action, so the guest-visible PBA stays zero for vectors masked after eventfd assignment, and the client does not deassign an eventfd on remask. Decide on a backend-owned approach or document it as the supported limit. -- *source: ## Explicit vfio-user interrupt masks; ## Go vfio-user connection*
 - [ ] **ena-vfio-msix-eventfd-timeout**: An Ubuntu guest on `ena-vfio` without shared-memfd RAM hit a QEMU vfio-user MSI-X eventfd setup timeout. Determine whether same-socket bidirectional DMA blocks IRQ setup, including with twin-socket mode (the bundled clients never offer it). -- *source: ## Go vfio-user connection*
 
+### End-to-end Scenarios
+
+- [ ] **e2e-port-remaining**: Go guest tests not yet ported to `e2e/scenarios/`. None was ported because this host cannot verify the port:
+  - **Portable with existing flags, but inputs are missing here:**
+    - Azure: `TestAzureRebootIntegration`, `TestAzureNVMeGuestIntegration` and `TestAzureNVMeNativeIDInspection` (Azure NVMe QEMU and x86 UEFI), and `TestAzureARM64TCGRunnerBoot` with its generic control (Azure ARM64 TCG plugin and root).
+    - VMBus: `TestVMBusHeartbeatIntegration` (amd64 KVM).
+    - GCE: the `TestGCEReboot*`, `TestGCEReprovisioning*`, `TestGCEStartupRebootIntegration`, `TestGCENativeAgentRebootIntegration` and `TestGCELongDiskNameBoot` families.
+    - Jumbo: the plain jumbo variants.
+    - vfio-user runners: `TestGCEVFIOGuestBoot` and the `TestEC2VFIO*` runner, reboot and reprovisioning tests (plugin QEMU).
+    - `TestSmokedeggNitroENA` normal mode.
+
+    The gVNIC halves of the GCE families could be verified with `//:qemu_nitro_tcg`, but their vfio-user variants could not, so each family stays in Go whole.
+  - **Need harness features:**
+    - `TestGuestNetworkIntegration` (CirrOS): a host listener and a host `ssh` client while a guest without verification runs.
+    - Jumbo, EBS and Nitro variants: unexported runner hooks (`onMonitorReady`, `onEBSCommand`, `onGVNICTX`), or QEMU wrapper scripts driven by environment variables.
+  - **Stay in Go:**
+    - the runner tests in `run_integration_test.go`;
+    - the fixture builders `TestPrepareGCEStartupFixture` and `TestPrepareGCEAgentFixture`;
+    - component probes: direct QEMU, qtest, KVM, vfio-user, and the msvm/msvmx64 runners. -- *source: ## 2026-11-30 — Starlark harness step 3*
+
 ### Overlay Network
 
 - [ ] **overlay-vfio-and-plugin-mac**: The vfio-user ENA/gVNIC endpoints (`internal/qemu/ena_vfio_linux.go`, `gvnic_vfio_linux.go`) and the Azure ARM64 TCG plugin path hard-code the one-guest MAC `52:54:00:12:34:56`, so `Config.Normalize` rejects them with `--network overlay:NAME`. Pass the lease MAC through to them, then lift the restriction. -- *source: ## 2026-11-29 — overlay network*

@@ -114,9 +114,16 @@ type scan struct {
 	archFromEnv bool
 	binaries    []string // literal --qemu-binary values
 	qemuEnv     bool     // the scenario reads POUF_QEMU
-	kvm         bool
-	internet    bool
-	firmware    []string // string literals naming *.fd files
+	// qemuComputed: a --qemu-binary option has a value computed at run time
+	// (for example from a scenario-specific variable), invisible to the scan.
+	qemuComputed bool
+	kvm          bool
+	internet     bool
+	firmware     []string // string literals naming *.fd files
+	// requiredEnv are the variables of top-level require_env("NAME") calls
+	// that run before any VM or overlay is created: when one is unset, the
+	// scenario certainly skips, so its requirements are not probed.
+	requiredEnv []string
 }
 
 // scanScenario finds the capabilities a scenario needs. It is a static scan
@@ -125,12 +132,40 @@ type scan struct {
 // literal --arch/--accel/--qemu-binary/--egress options, the environment
 // variables POUF_BOOT_ARCH and POUF_QEMU, literal *.fd firmware paths and
 // overlay(..., egress="public").
+//
+// Modules loaded with load() are scanned too (helpers such as guest_args
+// live there), except for the require_env shortcut, which only the scenario
+// file's own top level decides.
 func scanScenario(path string, src []byte) (*scan, error) {
+	return scanFile(path, src, map[string]bool{path: true})
+}
+
+func scanFile(path string, src []byte, seen map[string]bool) (*scan, error) {
 	f, err := scenarioFileOptions.Parse(path, src, 0)
 	if err != nil {
 		return nil, err
 	}
 	s := &scan{}
+	s.requiredEnv = leadingRequiredEnv(f)
+	_, loads, err := loadStmts(path, f)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range loads {
+		if seen[p] {
+			continue
+		}
+		seen[p] = true
+		msrc, err := os.ReadFile(p)
+		if err != nil {
+			return nil, err
+		}
+		m, err := scanFile(p, msrc, seen)
+		if err != nil {
+			return nil, err
+		}
+		s.merge(m)
+	}
 	// flag handles one command-line option and its value, when the value is a
 	// literal; a computed value (value == "") is invisible to the scan.
 	flag := func(name, value string) {
@@ -146,6 +181,8 @@ func scanScenario(path string, src []byte) (*scan, error) {
 		case "--qemu-binary":
 			if value != "" {
 				s.binaries = append(s.binaries, value)
+			} else {
+				s.qemuComputed = true
 			}
 		case "--egress":
 			if value == "public" {
@@ -203,6 +240,66 @@ func scanScenario(path string, src []byte) (*scan, error) {
 	return s, nil
 }
 
+// leadingRequiredEnv returns the variable names of the unconditional
+// top-level require_env("NAME") calls (as an expression statement or the
+// right-hand side of an assignment) that precede the first top-level
+// statement creating or booting anything (vm, overlay, start, run).
+func leadingRequiredEnv(f *syntax.File) []string {
+	var names []string
+	for _, stmt := range f.Stmts {
+		creates := false
+		syntax.Walk(stmt, func(n syntax.Node) bool {
+			if c, ok := n.(*syntax.CallExpr); ok {
+				if id, ok := c.Fn.(*syntax.Ident); ok {
+					switch id.Name {
+					case "vm", "overlay", "start", "run":
+						creates = true
+					}
+				}
+			}
+			return !creates
+		})
+		if creates {
+			break
+		}
+		var x syntax.Expr
+		switch st := stmt.(type) {
+		case *syntax.ExprStmt:
+			x = st.X
+		case *syntax.AssignStmt:
+			if st.Op == syntax.EQ {
+				x = st.RHS
+			}
+		}
+		c, ok := x.(*syntax.CallExpr)
+		if !ok || len(c.Args) != 1 {
+			continue
+		}
+		if id, ok := c.Fn.(*syntax.Ident); !ok || id.Name != "require_env" {
+			continue
+		}
+		if l, ok := c.Args[0].(*syntax.Literal); ok && l.Token == syntax.STRING {
+			if name, _ := l.Value.(string); name != "" {
+				names = append(names, name)
+			}
+		}
+	}
+	return names
+}
+
+// merge adds what a loaded module's scan found, except its requiredEnv.
+func (s *scan) merge(m *scan) {
+	s.usesVM = s.usesVM || m.usesVM
+	s.archs = append(s.archs, m.archs...)
+	s.archFromEnv = s.archFromEnv || m.archFromEnv
+	s.binaries = append(s.binaries, m.binaries...)
+	s.qemuEnv = s.qemuEnv || m.qemuEnv
+	s.qemuComputed = s.qemuComputed || m.qemuComputed
+	s.kvm = s.kvm || m.kvm
+	s.internet = s.internet || m.internet
+	s.firmware = append(s.firmware, m.firmware...)
+}
+
 // scanElems pairs each literal "--option" element with the literal element
 // that follows it.
 func (s *scan) scanElems(elems []syntax.Expr, flag func(name, value string)) {
@@ -236,6 +333,11 @@ func isLiteral(e syntax.Expr, want string) bool {
 
 // needs turns a scan into requirements under the probes' environment.
 func (s *scan) needs(p Probes) []Requirement {
+	for _, name := range s.requiredEnv {
+		if v, ok := p.Getenv(name); !ok || v == "" {
+			return nil // the scenario skips before it needs anything
+		}
+	}
 	var out []Requirement
 	if s.internet {
 		out = append(out, Requirement{CapInternet, ""})
@@ -258,7 +360,9 @@ func (s *scan) needs(p Probes) []Requirement {
 			binaries = append(binaries, v)
 		}
 	}
-	if len(binaries) == 0 {
+	// An emulator computed at run time from something other than POUF_QEMU
+	// cannot be probed; the default emulator would be the wrong subject.
+	if len(binaries) == 0 && !(s.qemuComputed && !s.qemuEnv) {
 		for _, a := range archs {
 			binaries = append(binaries, qemu.Config{Arch: a}.Binary())
 		}

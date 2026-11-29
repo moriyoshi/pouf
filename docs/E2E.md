@@ -57,6 +57,13 @@ On failure the directory is kept, its path is printed, and the tails of each run
 
 Scenarios are Starlark with top-level `for`/`if` and reassignment of globals enabled (`TopLevelControl`, `GlobalReassign`). Builtin errors carry the Starlark call stack. A failed assertion fails the scenario; `skip` and `require_env` end it as skipped. Whatever the outcome, every started VM is stopped and every overlay closed.
 
+`load("lib/guest.star", "guest_args")` loads a module relative to the directory of the loading file (a relative `.star` path with forward slashes). A module runs once per scenario with the same builtins, and its globals are frozen. `--check` follows loads and requires every loaded name to be defined at the module's top level. The shared modules live in `e2e/scenarios/lib/`:
+
+| Module | Defines |
+| --- | --- |
+| `lib/guest.star` | `guest_args(user="", timeout="", memory="1024", cpus="2", arch="")`: the TCG arguments for the ISA from `POUF_BOOT_ARCH` (AAVMF UEFI on arm64, skipping if it is missing; BIOS on amd64), `POUF_QEMU` and a timeout of 15m, or 30m for a foreign ISA. Also `guest_arch()`, `py(code)` (a guest command running a Python 3 program), `file(name, content, mode)` (`write_file` into a fresh `temp_dir()`), `checks(report)` (`{name: status}`), `assert_checks(report, names, status="passed")` and `assert_run(vm, status)` (the report status, with a run error exactly when it did not pass). |
+| `lib/provisioning.star` | `provisioning_pair(...)` and `assert_provisioning(...)`: the success and workload-failure runs shared by the EC2, GCE and Azure provisioning scenarios. |
+
 ### Environment and utilities
 
 | Builtin | Meaning |
@@ -70,6 +77,11 @@ Scenarios are Starlark with top-level `for`/`if` and reassignment of globals ena
 | `json.decode(s)`, `json.encode(v)`, `json.indent(s)` | The go.starlark.net `json` module, for example to read `egress.jsonl` lines from `read_file`. |
 | `temp_dir()` | A new directory under the scenario artifact directory (`tmp/NNN`). |
 | `read_file(path, default)` | The file's text. If the file does not exist: `default` when given (any value, including `None`), otherwise an error. |
+| `write_file(path, content, mode=0o644)` | Writes a file and returns its absolute path. The path must lie inside the scenario artifact directory (normally under `temp_dir()`); anything else is an error. For user data, SSH keys, startup scripts and `--gce-metadata` files. |
+| `path_exists(path)` | Whether anything (file, directory, socket, symlink) exists at the path. |
+| `file_sha256(path)` | The hex SHA-256 of a file, for example to show a firmware template was not modified by a run. |
+| `which(name)` | The path of an executable on `PATH`, or `""`; for skipping when an optional host tool such as `xorriso` is missing. |
+| `ssh_public_key()` | A freshly generated ed25519 public key in `authorized_keys` format (the private half is discarded), for key delivery checks. |
 | `sleep(seconds)` | Sleeps; returns early with an error when the run is cancelled. |
 | `fail(msg)` | Fails the scenario. |
 | `assert_eq(a, b, msg="")` | Fails unless `a == b`. |
@@ -92,9 +104,9 @@ Value attributes and methods: `.name`, `.provider`, `.egress`, `.dir`, `.trace()
 vm(name, image, args=[], profile="", config=[], overlay=None)
 ```
 
-Defines a VM without starting it. `args` are `pouf check` arguments, parsed by the same code as `pouf check` (`internal/vmcli`), with `--output`, and with an overlay also `--network overlay:NAME` and `--instance-name NAME`, supplied by the harness first; overriding them is an error. `image` is the guest disk image. `profile` and `config` (a list of files) are applied as `--profile` and `--config`; the user configuration directory is not read, so a scenario does not depend on the host's `~/.config`. Without `overlay` the guest gets pouf's default isolated network.
+Defines a VM without starting it. Boot it with `start` (held after verification) or `run` (to completion, without a hold). `args` are `pouf check` arguments, parsed by the same code as `pouf check` (`internal/vmcli`), with `--output`, and with an overlay also `--network overlay:NAME` and `--instance-name NAME`, supplied by the harness first; overriding them is an error. `image` is the guest disk image. `profile` and `config` (a list of files) are applied as `--profile` and `--config`; the user configuration directory is not read, so a scenario does not depend on the host's `~/.config`. Without `overlay` the guest gets pouf's default isolated network.
 
-Provisioning verification is required (for example `--verify-provisioning` with `--ssh-user`, or a profile or config file that enables it): hold mode needs it. `--verify-reprovisioning` cannot be combined with it. `--egress public` requires `--allow-internet`.
+`start` requires a verification mode (`--verify-provisioning` with `--ssh-user`, `--verify-guest-agent`, or a profile or config file that enables one), because hold mode needs it, and rejects `--verify-reprovisioning`. `run` accepts any `pouf check` options, including serial-only runs and reprovisioning. `--egress public` requires `--allow-internet`.
 
 Value attributes and methods:
 
@@ -104,8 +116,10 @@ Value attributes and methods:
 | `.ip` | between `start` and `stop` | The guest's lease address. |
 | `.dir` | after `start` | The run directory (`vms/<name>/run-XXXX`). |
 | `.sh(cmd, timeout=60)` | between `start` and `stop` | Runs `cmd` over the verified SSH session and returns `{"code": int, "stdout": str, "stderr": str}`. A nonzero exit status is a normal result. A timeout (seconds) or a transport failure is an error. |
-| `.report()` | after `stop` | `report.json` of the run as a dict. |
-| `.serial()` | after `start` | The text of `serial.log` (last 4 MiB). |
+| `.report()` | after `stop` or `run` | `report.json` of the run as a dict. |
+| `.error()` | after `stop` or `run` | The run's error text, or `None` if it returned none. |
+| `.serial()` | after `start` or `run` | The text of `serial.log` (last 4 MiB). |
+| `.metadata_update(update, wait_for_waiters=0, timeout=60)` | between `start` and `stop`, GCE metadata | Sends a metadata update through the run's control socket (as `pouf metadata update` does). `update` is a dict in the `--gce-metadata` format (`instance_attributes`, `project_attributes`, `tags`; a `None` attribute value deletes it). With `wait_for_waiters=N` it waits until N guest long polls (`wait_for_change`) are pending, so a waiting guest sees the update as one change. Returns `{"changed", "updates", "waiters"}`. |
 
 ### start and stop
 
@@ -117,6 +131,12 @@ stop(*vms)
 `start` boots all the given VMs concurrently, each through `qemu.Run` with a `Hold` that signals readiness, and returns when every guest is verified and held. If any VM fails before readiness, the others are released or cancelled and the scenario fails with that VM's report status, failed required checks, error and the tails of the key logs of the scenario's runs. Each VM has its own boot deadline, taken from its `--timeout` and counted until the guest is ready; a held VM is limited to 30 minutes.
 
 `stop` releases the holds and waits for the runs to finish; it fails unless every report status is `passed`. A VM that was never started is an error; stopping a stopped VM only re-checks its report.
+
+```
+run(*vms)
+```
+
+`run` boots the given VMs concurrently without a hold and returns when every run has finished. Each run is bounded by its `--timeout`, as for `pouf check`. It does not judge the outcome: the scenario asserts on `.report()` and `.error()`, so expected failures (a workload that exits nonzero, a stale cache, a failing startup script) can be tested. A VM may be started with either `start` or `run`, once. VMs can be held with `start` while others go through `run`.
 
 Teardown: when the scenario ends, still-running VMs are released and waited for. If the scenario failed, the release is an error, so each held session is recorded as a failed `held-session` check and the guest diagnostics (`guest-diagnostics/`) are collected from the live guest. If it passed without calling `stop`, the harness logs a warning, stops the VMs and still fails the scenario when a report is not `passed`. Overlays are closed after the VMs and their `overlay.json` is written.
 
@@ -142,7 +162,7 @@ Preflight scans the scenario sources (a static scan of string literals and calls
 | `kvm` | a literal `--accel kvm` | `/dev/kvm` opens read-write |
 | `internet` | public egress (see below) | `--allow-internet` was given |
 
-What the scan sees: the guest architecture from literal `--arch X` / `--arch=X` options and from the environment variable `POUF_BOOT_ARCH` when the scenario mentions it (default: the host's); an explicit emulator from a literal `--qemu-binary X` or from `POUF_QEMU` when the scenario mentions it; absolute string literals ending in `.fd` as firmware. A value computed at run time, or an emulator selected by a profile or config file, is invisible to the scan; such scenarios should read `POUF_QEMU` as the smoke scenario does. Prerequisites such as images are checked by the scenario itself with `require_env`, which skips.
+What the scan sees: the guest architecture from literal `--arch X` / `--arch=X` options and from the environment variable `POUF_BOOT_ARCH` when the scenario mentions it (default: the host's); an explicit emulator from a literal `--qemu-binary X` or from `POUF_QEMU` when the scenario mentions it; absolute string literals ending in `.fd` as firmware. A value computed at run time, or an emulator selected by a profile or config file, is invisible to the scan; such scenarios should read `POUF_QEMU` as the smoke scenario does. Prerequisites such as images are checked by the scenario itself with `require_env`, which skips. A scenario whose top level calls `require_env("NAME")` with a literal name, before any statement that calls `vm`, `overlay`, `start` or `run`, certainly skips when that variable is unset; preflight then probes none of its requirements, so a scenario for hardware the host lacks (for example amd64 KVM) does not fail the run of the others. A `--qemu-binary` value computed at run time from anything other than `POUF_QEMU` is invisible to the scan, and the default emulator is not probed in its place. Modules loaded with `load` are scanned too.
 
 ### The internet opt-in
 

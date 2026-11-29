@@ -6,6 +6,8 @@ go_library(
     name = "e2e",
     srcs = [
         "harness.go",
+        "load.go",
+        "metadata.go",
         "overlay.go",
         "preflight.go",
         "runner.go",
@@ -18,8 +20,10 @@ go_library(
         "//internal/e2e/artifacts",
         "//internal/image",
         "//internal/network",
+        "//internal/provider/gce",
         "//internal/qemu",
         "//internal/report",
+        "//internal/verify",
         "//internal/vmcli",
         "@net_starlark_go//lib/json",
         "@net_starlark_go//starlark",
@@ -32,6 +36,7 @@ go_test(
     name = "e2e_test",
     srcs = [
         "harness_test.go",
+        "metadata_test.go",
         "preflight_test.go",
         "vm_test.go",
     ],
@@ -40,6 +45,7 @@ go_test(
     deps = [
         "//internal/image",
         "//internal/network",
+        "//internal/provider/gce",
         "//internal/qemu",
         "//internal/report",
         "@org_golang_x_crypto//ssh",

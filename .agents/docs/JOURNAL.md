@@ -1230,3 +1230,36 @@ All runs are Debian 12 under TCG on the ARM64 host.
 - **Go:** `go vet` and `go test` pass for internal/qemu and internal/e2e.
 - **Bazel:** `bazel test //internal/e2e/... //cmd/pouf-e2e:all
   //internal/qemu:qemu_test` passes.
+
+## 2026-11-30 — Starlark harness step 3: ported the older guest tests
+
+Ported the Go guest tests whose options `pouf check` exposes and that this host can verify:
+- **EC2:** `TestEC2ProvisioningIntegration`, `TestEC2RebootIntegration` and `TestEC2ReprovisioningIntegration`.
+- **GCE and Azure:** `TestGCEProvisioningIntegration`, `TestAzureProvisioningIntegration`, `TestGCEMetadataUpdatesIntegration`, `TestGCEStartupScriptIntegration` and `TestGCEGuestAgentIntegration`.
+
+They became the eight scenarios `ec2-provisioning`, `ec2-reboot`, `ec2-reprovisioning`, `gce-provisioning`, `azure-provisioning`, `gce-metadata-updates`, `gce-startup-script` and `gce-guest-agent`. The Go originals were deleted. The Azure NVMe tests and the GCE fixture builders stay in Go.
+
+Harness additions:
+- **`run(*vms)`:** boots without a hold and waits for completion, without judging the outcome. It enables expected-failure cases, reprovisioning and runs without verification. `vm()` no longer requires a verification mode; `start()` does. `vm.error()` exposes the run error.
+- **`vm.metadata_update(update, wait_for_waiters, timeout)`:** a GCE control-socket update. The harness records the socket path through `OnMetadataReady`.
+  - With `wait_for_waiters` it polls `ControlStatus` until enough long polls are pending.
+  - A first version returned a raw "context deadline exceeded" when the deadline expired inside the status call. That is fixed, and covered by `TestMetadataUpdateTimesOutWithoutWaiters`.
+- **New builtins:** `write_file`, confined to the scenario directory; `path_exists`, `file_sha256`, `which` and `ssh_public_key`.
+- **`load()`:** resolved relative to the loading file. Shared helpers live in `e2e/scenarios/lib/guest.star` and `lib/provisioning.star`. `--check` follows loads and checks the loaded names. Preflight scans loaded modules.
+- **Preflight:**
+  - It no longer probes scenarios that certainly skip: those with a top-level literal `require_env` of an unset variable before any `vm`, `overlay`, `start` or `run` call.
+  - It no longer probes the default emulator when `--qemu-binary` is computed from something other than `POUF_QEMU`. An existing scan test expected the old default probe and was updated.
+
+Results, TCG on this ARM64 host:
+- **Debian 12 ARM64 guests:** all eight scenarios pass.
+  - The GCE startup fixture reports runner `Debian 20211116.00-6+b7`; the agent fixture reports the same agent version.
+  - The agent scenario's `script-failure` report fails only `gce-startup-script` ("Native runner reported an inline startup-script failure"). All six `gce-agent-*` checks pass.
+  - `ec2-provisioning` with `POUF_TEST_NVME=1` also passes.
+- **Debian 12 x86-64 guests** (`POUF_BOOT_ARCH=amd64` with the `qemu_nitro_tcg` emulator): the six cloud-init scenarios pass. The GCE fixtures exist only for ARM64.
+- **ENA:** `ec2-provisioning` with `POUF_TEST_ENA=1` and `POUF_ENA_QEMU=qemu_nitro_tcg` passes. The scenario now asserts that the guest NIC is bound to `ena` and that QEMU was given `pouf-ena-experimental`. The first ENA run passed before that check existed and showed only that provisioning worked.
+
+The Go tests ran with `-race`; the scenarios run the harness without the race detector.
+
+The Bazel `//internal/qemu:qemu_test` target lists only 11 of the package's 54 test files and none of the integration tests, so deleting them did not change it.
+
+Not ported: see TODO `e2e-port-remaining`. Most remaining tests need custom QEMU builds, plugins or images that are absent here, or unexported runner hooks. The CirrOS network test needs a host listener and a host `ssh` client against a guest without verification.

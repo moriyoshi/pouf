@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -25,6 +26,7 @@ import (
 	"pouf/internal/image"
 	"pouf/internal/qemu"
 	"pouf/internal/report"
+	"pouf/internal/verify"
 	"pouf/internal/vmcli"
 )
 
@@ -72,6 +74,7 @@ type Harness struct {
 	overlays []*overlayValue
 	vms      []*vmValue
 	tempN    int
+	loaded   map[string]*loadEntry // load() modules by path
 	// tailsShown records that the log tails of the scenario were already
 	// included in an error, so the runner does not print them again.
 	tailsShown bool
@@ -145,16 +148,11 @@ func withStack(err error) error {
 }
 
 // Check parses and resolves a scenario without running it, so structural
-// errors and undefined names are found up front.
-func Check(path string) error {
-	src, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	return CheckSource(path, src)
-}
+// errors and undefined names are found up front. Modules it loads are
+// checked too, and must define the names loaded from them.
+func Check(path string) error { return checkFile(path, map[string]bool{}) }
 
-// CheckSource is Check for source text.
+// CheckSource parses and resolves source text, without following loads.
 func CheckSource(name string, src []byte) error {
 	names := predeclaredNames()
 	_, _, err := starlark.SourceProgramOptions(scenarioFileOptions, name, src, func(n string) bool { return names[n] })
@@ -167,8 +165,9 @@ func CheckSource(name string, src []byte) error {
 func predeclaredNames() map[string]bool {
 	names := []string{
 		"HOST_ARCH", "log", "sleep", "skip", "require_env", "getenv", "host_ipv4", "temp_dir", "read_file",
+		"write_file", "path_exists", "file_sha256", "which", "ssh_public_key",
 		"fail", "assert_eq", "assert_true", "assert_contains",
-		"overlay", "vm", "start", "stop", "json",
+		"overlay", "vm", "start", "stop", "run", "json",
 	}
 	m := make(map[string]bool, len(names))
 	for _, n := range names {
@@ -198,6 +197,11 @@ func (h *Harness) predeclared() starlark.StringDict {
 		"host_ipv4":       b("host_ipv4", h.bHostIPv4),
 		"temp_dir":        b("temp_dir", h.bTempDir),
 		"read_file":       b("read_file", h.bReadFile),
+		"write_file":      b("write_file", h.bWriteFile),
+		"path_exists":     b("path_exists", h.bPathExists),
+		"file_sha256":     b("file_sha256", h.bFileSHA256),
+		"which":           b("which", h.bWhich),
+		"ssh_public_key":  b("ssh_public_key", h.bSSHPublicKey),
 		"fail":            b("fail", h.bFail),
 		"assert_eq":       b("assert_eq", h.bAssertEq),
 		"assert_true":     b("assert_true", h.bAssertTrue),
@@ -206,6 +210,7 @@ func (h *Harness) predeclared() starlark.StringDict {
 		"vm":              b("vm", h.bVM),
 		"start":           b("start", h.bStart),
 		"stop":            b("stop", h.bStop),
+		"run":             b("run", h.bRun),
 	}
 }
 
@@ -220,6 +225,7 @@ func (h *Harness) RunFile(ctx context.Context, path string) error {
 	h.ctx = ctx
 	thread := &starlark.Thread{
 		Name:  path,
+		Load:  h.load,
 		Print: func(_ *starlark.Thread, msg string) { fmt.Fprintln(h.out, msg) },
 	}
 	_, err := starlark.ExecFileOptions(scenarioFileOptions, thread, path, nil, h.predeclared())
@@ -353,6 +359,96 @@ func (h *Harness) bReadFile(args starlark.Tuple, kwargs []starlark.Tuple) (starl
 		return nil, err
 	}
 	return starlark.String(data), nil
+}
+
+// bWriteFile implements write_file(path, content, mode=0o644). The path must
+// lie inside the scenario artifact directory (typically under temp_dir()), so
+// a scenario cannot write elsewhere on the host. Returns the path.
+func (h *Harness) bWriteFile(args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	var path, content string
+	mode := 0o644
+	if err := starlark.UnpackArgs("write_file", args, kwargs, "path", &path, "content", &content, "mode?", &mode); err != nil {
+		return nil, err
+	}
+	if mode < 0 || mode > 0o777 {
+		return nil, fmt.Errorf("write_file: mode %#o is not a permission mode", mode)
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	root, err := filepath.Abs(h.opts.Dir)
+	if err != nil {
+		return nil, err
+	}
+	if rel, err := filepath.Rel(root, abs); err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return nil, fmt.Errorf("write_file: %s is outside the scenario directory %s; use temp_dir()", path, root)
+	}
+	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(abs, []byte(content), os.FileMode(mode)); err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(abs, os.FileMode(mode)); err != nil {
+		return nil, err
+	}
+	return starlark.String(abs), nil
+}
+
+// bPathExists implements path_exists(path): whether anything (file,
+// directory, socket, symlink) exists at path.
+func (h *Harness) bPathExists(args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	var path string
+	if err := starlark.UnpackArgs("path_exists", args, kwargs, "path", &path); err != nil {
+		return nil, err
+	}
+	_, err := os.Lstat(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	return starlark.Bool(err == nil), nil
+}
+
+// bFileSHA256 implements file_sha256(path): the hex SHA-256 of a file, for
+// example to show a firmware template was not modified by a run.
+func (h *Harness) bFileSHA256(args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	var path string
+	if err := starlark.UnpackArgs("file_sha256", args, kwargs, "path", &path); err != nil {
+		return nil, err
+	}
+	digest, err := image.Digest(h.ctx, path)
+	if err != nil {
+		return nil, fmt.Errorf("file_sha256: %w", err)
+	}
+	return starlark.String(digest), nil
+}
+
+// bWhich implements which(name): the path of an executable on PATH, or "".
+func (h *Harness) bWhich(args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	var name string
+	if err := starlark.UnpackArgs("which", args, kwargs, "name", &name); err != nil {
+		return nil, err
+	}
+	path, err := exec.LookPath(name)
+	if err != nil {
+		return starlark.String(""), nil
+	}
+	return starlark.String(path), nil
+}
+
+// bSSHPublicKey implements ssh_public_key(): a freshly generated ed25519
+// public key in authorized_keys format. The private half is discarded; the
+// key is for delivery checks (is it installed in the guest?), not logins.
+func (h *Harness) bSSHPublicKey(args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	if err := starlark.UnpackArgs("ssh_public_key", args, kwargs); err != nil {
+		return nil, err
+	}
+	_, key, err := verify.Key()
+	if err != nil {
+		return nil, err
+	}
+	return starlark.String(key), nil
 }
 
 func (h *Harness) bFail(args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {

@@ -124,6 +124,11 @@ the validation layers is in [OVERVIEW.md](OVERVIEW.md#validation-posture).
   (`POUF_INTEGRATION=1`, `POUF_CLOUD_INIT_IMAGE`, `POUF_VMBUS_QEMU`, and
   the per-test variables listed in the README "Tests" section). They skip on
   hosts without the required inputs; a skip is not a pass.
+- Guest tests that go through `pouf check` options are Starlark scenarios in
+  `e2e/scenarios/` run by `pouf-e2e` (docs/E2E.md); write new ones there.
+  Go integration tests remain for component probes (direct QEMU, KVM,
+  vfio-user, the msvm runners) and for runs that need unexported runner
+  hooks. Run `pouf-e2e --check e2e/scenarios/*.star` after editing a scenario.
 - Tests must not download images or use the user's SSH identity; they create
   temporary keys and known-hosts files.
 - Run guest integration tests sequentially, especially under TCG and the race

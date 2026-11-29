@@ -1030,7 +1030,7 @@ cloud throughput measurement.
 
 To exercise the experimental device with an amd64 image, set
 `POUF_TEST_ENA=1` and `POUF_ENA_QEMU` to the bundled executable when
-running `TestEC2ProvisioningIntegration`. The image must contain an ENA driver;
+running `e2e/scenarios/ec2-provisioning.star`. The image must contain an ENA driver;
 the test is an acceptance check and may fail while the device is incomplete.
 
 The bundle is in `bazel-bin/contrib/qemu/qemu` and includes `qemu-img` and
@@ -2240,8 +2240,9 @@ Overlay unit tests drive synthetic guests without QEMU. They cover:
 - the `pouf network` daemon: lifecycle, joining, frame and metadata relay,
   SSH, and detach on exit.
 
-Overlay and egress guest coverage lives in Starlark scenarios (see
-[End-to-end scenarios](#end-to-end-scenarios)):
+Guest coverage that goes through `pouf check` options lives in Starlark
+scenarios (see [End-to-end scenarios](#end-to-end-scenarios)). The provider
+sections below describe what each one establishes:
 
 | Scenario | Checks from inside the guests |
 | --- | --- |
@@ -2249,6 +2250,12 @@ Overlay and egress guest coverage lives in Starlark scenarios (see
 | `overlay-two-guests.star` | Two guests on one EC2 overlay each read their own IMDSv2 instance ID (matching cloud-init's cache, distinct between them), then resolve, connect to (TCP port 22) and ping the peer by name. |
 | `egress.star` | With `--egress public`:<ul><li>`deb.debian.org` resolves through DNS forwarding, and an HTTP fetch returns 200;</li><li>link-local `169.254.170.2`, the Azure WireServer, a private address and one of the host's addresses are each refused within 5 s;</li><li>`ping` to an outside address fails;</li><li>`egress.jsonl` records the fetch and each denial's reason.</li></ul> |
 | `overlay-egress.star` | Two guests on an egress-enabled overlay each fetch, reach the peer and see denials refused. The shared trace attributes every flow to its instance. |
+| `ec2-provisioning.star`, `gce-provisioning.star`, `azure-provisioning.star` | Per provider, user data, a caller-supplied SSH key and a serial marker are delivered and verified. A second guest whose workload exits 7 must produce a failed report while every provisioning check passes. EC2 takes `POUF_TEST_NVME=1` (NVMe root) or `POUF_TEST_ENA=1` with `POUF_ENA_QEMU` (amd64, ENA). Azure needs `xorriso`. |
+| `ec2-reboot.star` | A graceful reboot gives a new boot ID with the same SSH host key and instance; files persist, once-per-instance user data does not rerun, and the held session is on the second boot. |
+| `ec2-reprovisioning.star` | A captured disk boots as a new instance with new user data. With `manual_cache_clean` it must fail with the `cached-instance-state` diagnosis. |
+| `gce-metadata-updates.star` | A guest long poll observes a host update of attributes and tags, sent once the poll is pending; the audit log holds no attribute data. |
+| `gce-startup-script.star` | Native startup scripts on a prepared fixture (`POUF_GCE_STARTUP_IMAGE`): success, a failure the unit hides, and project-level fallback. |
+| `gce-guest-agent.star` | The GCE guest agent on an agent-only fixture (`POUF_GCE_AGENT_IMAGE`): account, key and startup script, a failing script, and a runtime `ssh-keys` update installed by the agent. |
 
 ```sh
 POUF_CLOUD_INIT_IMAGE=/path/to/genericcloud.qcow2 POUF_CLOUD_INIT_USER=debian \
@@ -2261,8 +2268,9 @@ POUF_CLOUD_INIT_IMAGE=/path/to/genericcloud.qcow2 POUF_CLOUD_INIT_USER=debian \
   `bazel-bin/contrib/qemu/qemu_nitro_tcg/bin/qemu-system-x86_64`.
 - **Internet.** `egress.star` and `overlay-egress.star` contact the real
   internet, and run only with `--allow-internet`.
-- **Results.** All four have passed with Debian 12 on ARM64 and x86-64 guests,
-  under TCG on an ARM64 host.
+- **Results.** All of them have passed under TCG on an ARM64 host, with
+  Debian 12 ARM64 guests and, except the two GCE fixture scenarios (whose
+  fixtures are ARM64 only), Debian 12 x86-64 guests.
 
 The shared Go helper `integrationArtifacts` remains available to Go
 integration tests. A test that uses it keeps its run directories when it
@@ -2297,10 +2305,9 @@ IMDS key delivery, matching fabric Ready, user data and source preservation.
 Both a successful workload and a deliberate workload failure are exercised:
 
 ```sh
-POUF_INTEGRATION=1 \
 POUF_CLOUD_INIT_IMAGE=/path/to/matching-isa-genericcloud.qcow2 \
 POUF_CLOUD_INIT_USER=debian \
-go test -v -race -timeout 14m ./internal/qemu -run TestAzureProvisioningIntegration
+pouf-e2e e2e/scenarios/azure-provisioning.star
 ```
 
 Azure unit tests cover IMDS headers, versions and paths; malformed, oversized
@@ -2329,10 +2336,9 @@ managed key delivery, user-data execution, combined serial/provisioning checks,
 and successful/failed workload assertions:
 
 ```sh
-POUF_INTEGRATION=1 \
 POUF_CLOUD_INIT_IMAGE=/path/to/matching-isa-genericcloud.qcow2 \
 POUF_CLOUD_INIT_USER=debian \
-go test -v -race -timeout 12m ./internal/qemu -run TestEC2ProvisioningIntegration
+pouf-e2e e2e/scenarios/ec2-provisioning.star
 ```
 
 The cloud-init image must already contain Python 3, SSH, and the selected user
@@ -2340,19 +2346,18 @@ with root or passwordless sudo access. No host SSH client or existing private
 key is used by this test. The test supplies offline user data; no guest egress
 or image downloads are enabled.
 
-The cloud-init integration cases run sequentially and allow up to five minutes
-per guest. TCG plus the race detector can substantially increase boot time;
-avoid overlapping copies of the guest integration suite.
+The scenario runs its success and failure cases as two concurrent guests,
+each bounded by a 15-minute boot timeout (30 minutes for a foreign ISA).
+Avoid overlapping `pouf-e2e` runs under TCG.
 
 The optional reboot integration test checks two real boots of the unchanged
 cloud-init image, stable instance/SSH identity, persistent files, once-per-instance
 user data, repeated assertions, and source preservation:
 
 ```sh
-POUF_INTEGRATION=1 \
 POUF_CLOUD_INIT_IMAGE=/path/to/matching-isa-genericcloud.qcow2 \
 POUF_CLOUD_INIT_USER=debian \
-go test -v -race -timeout 12m ./internal/qemu -run TestEC2RebootIntegration
+pouf-e2e e2e/scenarios/ec2-reboot.star
 ```
 
 Reboot unit tests also reject unchanged boot IDs, stale stage timestamps,
@@ -2365,13 +2370,12 @@ boots it with a new identity, key, and user data. A second case deliberately
 enables `manual_cache_clean: true` and requires a stale-cache failure:
 
 ```sh
-POUF_INTEGRATION=1 \
 POUF_CLOUD_INIT_IMAGE=/path/to/matching-isa-genericcloud.qcow2 \
 POUF_CLOUD_INIT_USER=debian \
-go test -v -race -timeout 22m ./internal/qemu -run TestEC2ReprovisioningIntegration
+pouf-e2e e2e/scenarios/ec2-reprovisioning.star
 ```
 
-These cases run four guest boots sequentially. Unit tests cover capture and
+The two cases run concurrently, four guest boots in all. Unit tests cover capture and
 phase failures, key rotation during initialization, stale status, mismatched
 hardware, and preventing the old key from satisfying verification.
 
@@ -2396,10 +2400,9 @@ GCE machine identity and metadata, checks automatic datasource selection, DNS,
 key delivery, user data, serial evidence, and successful/failed assertions:
 
 ```sh
-POUF_INTEGRATION=1 \
 POUF_CLOUD_INIT_IMAGE=/path/to/matching-isa-genericcloud.qcow2 \
 POUF_CLOUD_INIT_USER=debian \
-go test -v -race -timeout 12m ./internal/qemu -run TestGCEProvisioningIntegration
+pouf-e2e e2e/scenarios/gce-provisioning.star
 ```
 
 It has passed on Debian 12 ARM64 genericcloud with cloud-init 22.4.2 and QEMU
@@ -2414,10 +2417,9 @@ atomically patches instance/project attributes and tags through the private
 control socket. The guest must observe the new ETag and all updated values:
 
 ```sh
-POUF_INTEGRATION=1 \
 POUF_CLOUD_INIT_IMAGE=/path/to/matching-isa-genericcloud.qcow2 \
 POUF_CLOUD_INIT_USER=debian \
-go test -v -race -timeout 8m ./internal/qemu -run TestGCEMetadataUpdatesIntegration
+pouf-e2e e2e/scenarios/gce-metadata-updates.star
 ```
 
 This has passed on the unchanged Debian 12 ARM64 reference image. Unit and
@@ -2432,13 +2434,12 @@ Native startup-script integration tests accept an image with cloud-init, the
 direct Google startup unit enabled, and the selected SSH account:
 
 ```sh
-POUF_INTEGRATION=1 \
 POUF_GCE_STARTUP_IMAGE=/path/to/prepared-native-runner.qcow2 \
 POUF_CLOUD_INIT_USER=debian \
-go test -v -timeout 18m ./internal/qemu -run TestGCEStartupScriptIntegration
+pouf-e2e e2e/scenarios/gce-startup-script.star
 ```
 
-The three sequential cases verify success, script failure despite a zero
+The three concurrent cases verify success, script failure despite a zero
 service exit (including a misleading line printed by the script), and project
 metadata fallback. Unit tests reject prior-boot records, other PIDs and
 invocations, forwarded success text, incomplete journals, and unsupported
@@ -2488,10 +2489,9 @@ success/failure, and automatic project-key updates through the agent's actual
 metadata watch:
 
 ```sh
-POUF_INTEGRATION=1 \
 POUF_GCE_AGENT_IMAGE=/path/to/agent-only.qcow2 \
 POUF_GCE_AGENT_USER=poufagent \
-go test -v -race -timeout 18m ./internal/qemu -run TestGCEGuestAgentIntegration
+pouf-e2e e2e/scenarios/gce-guest-agent.star
 ```
 
 A second explicit fixture helper derives an agent-only image from the startup
