@@ -194,7 +194,22 @@ func addrOf(a tcpip.Address) netip.Addr {
 
 func (e *egressState) attachmentFor(id stack.TransportEndpointID) (*Attachment, netip.AddrPort) {
 	dst := netip.AddrPortFrom(addrOf(id.LocalAddress), id.LocalPort)
+	// Egress is only for a guest's own unicast traffic. Broadcast and
+	// multicast are not flows, and a packet from a service address is the
+	// services stack's own traffic looping back in promiscuous mode (for
+	// example its broadcast DHCP replies). Neither is relayed, counted or
+	// traced.
+	if !egressFlowDestination(dst.Addr()) || e.f.isServiceIP(id.RemoteAddress.AsSlice()) {
+		return nil, dst
+	}
 	return e.f.attachmentByIP(net.IP(id.RemoteAddress.AsSlice())), dst
+}
+
+// egressFlowDestination reports whether dst can be the destination of a
+// guest flow: not the limited broadcast, the overlay subnet's broadcast or a
+// multicast group.
+func egressFlowDestination(dst netip.Addr) bool {
+	return dst != netip.AddrFrom4([4]byte{255, 255, 255, 255}) && dst != netip.AddrFrom4([4]byte{10, 0, 2, 255}) && !dst.IsMulticast()
 }
 
 // flowTrace is one egress.jsonl record.

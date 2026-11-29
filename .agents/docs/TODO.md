@@ -104,9 +104,23 @@ of `JOURNAL.md`.
 
 - [ ] **overlay-vfio-and-plugin-mac**: The vfio-user ENA/gVNIC endpoints (`internal/qemu/ena_vfio_linux.go`, `gvnic_vfio_linux.go`) and the Azure ARM64 TCG plugin path hard-code the one-guest MAC `52:54:00:12:34:56`, so `Config.Normalize` rejects them with `--network overlay:NAME`. Pass the lease MAC through to them, then lift the restriction. -- *source: ## 2026-11-29 — overlay network*
 - [ ] **overlay-gce-slash32**: GCE VPCs lease a `/32` and route all traffic through the gateway. The overlay fabric applies GCE's proxy-ARP and MAC rewrite rules, but DHCP still hands every provider a `/24`, because changing it alters validated one-guest GCE boots. Add `/32` leases for GCE overlays and check guest behavior. -- *source: ## 2026-11-29 — overlay network*
-- [ ] **egress-guest-evidence**: Egress (`--egress public`, cluster spec `egress`, `pouf network up --egress`) is implemented and unit-tested only against injected local servers; no guest has used it. Run an opt-in guest test that installs a package or fetches a URL through egress, checks `egress.jsonl`, and confirms that denied destinations (host loopback, link-local metadata, a private range) fail from inside the guest. ICMP and IPv6 egress are not provided. -- *source: ## 2026-11-29 — egress, configuration files and kong CLI*
+- [ ] **egress-guest-evidence**: Egress guest evidence so far, all EC2 under TCG:
+  - single-guest Debian 12 ARM64 (`TestEgressGuestIntegration`);
+  - an in-process two-guest overlay on Debian 12 ARM64 and x86-64 (`TestOverlayEgressIntegration`).
+
+  No guest has used egress through the `pouf network up --egress` daemon, under KVM, on GCE or Azure, or with `--egress-allow`. ICMP and IPv6 egress are not provided. -- *source: ## 2026-11-29 — egress guest test*
 - [ ] **overlay-azure-runners**: `pouf msvm` and `pouf msvm-x64` still create private one-guest networks and cannot join an overlay. -- *source: ## 2026-11-29 — overlay network*
 - [ ] **overlay-security-groups**: The overlay allows all guest-to-guest traffic. Per-overlay rules (security groups, route tables) would sit at the fabric's single IP-level forwarding decision. -- *source: ## 2026-11-29 — overlay network*
+- [ ] **ipv6-support**: The guest network is IPv4-only: one-guest networks, overlays and egress. Provide IPv6 end to end:
+  - **Addressing:** link-local addresses and router advertisements, plus SLAAC and/or DHCPv6, matching each provider. For example, EC2 assigns addresses by DHCPv6 and GCE uses a /96 per NIC.
+  - **Overlay router:** an NDP equivalent of the ARP proxy rules (neighbor solicitation and advertisement answered by the fabric with the provider's MAC rule), port security for IPv6 sources, and no guest-to-guest multicast beyond what NDP needs.
+  - **Metadata over IPv6** where the provider offers it, for example EC2 IMDS at `fd00:ec2::254` and the DNS resolver at `fd00:ec2::253`.
+  - **DNS:** AAAA fixture answers and forwarding.
+  - **Egress over IPv6**, with an IPv6 policy:
+    - always deny `::1`, `::`, link-local `fe80::/10`, multicast `ff00::/8`, IPv4-mapped and translated forms of denied IPv4 addresses, provider metadata addresses such as `fd00:ec2::254`, and the host's own addresses;
+    - unique local `fc00::/7` only through an allow list.
+  - **Evidence:** report and pcap fields.
+  -- *source: user request (2026-11-29); ## 2026-11-29 — egress guest test*
 - [ ] **overlay-cross-host**: Overlays are single-host. Cross-host tunnels need encapsulation, membership and authentication. -- *source: ## 2026-11-29 — overlay network*
 
 ### Backends and Portability

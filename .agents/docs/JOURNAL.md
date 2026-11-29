@@ -1054,3 +1054,102 @@ The engine is in `internal/network/egress*.go`.
   - no test touched the real internet or DNS. The relays were tested only
     against injected 127.0.0.1 servers.
   - TODO `egress-guest-evidence` tracks this.
+
+## 2026-11-29 — egress guest test
+
+### Scope
+
+- Test: `TestEgressGuestIntegration` (`internal/qemu`).
+- One guest: Debian 12 ARM64 (`/tmp/puffy-debian12-arm64.qcow2`), TCG,
+  virtio-net, EC2 metadata, provisioning verification.
+- Options: `--egress public` and `--capture-network`.
+- The test contacts the real internet (`deb.debian.org`). It needs
+  `POUF_INTEGRATION=1` and `POUF_TEST_EGRESS=1`.
+
+### First run (passed, with misleading evidence)
+
+The guest saw everything the test asks for:
+
+- DNS forwarding resolved `deb.debian.org` through
+  `debian.map.fastlydns.net`.
+- An HTTP fetch returned 200 for the bookworm Release file, about 107 KB to
+  the guest.
+- These destinations were each refused in 0.04 s, with
+  `ConnectionRefusedError`:
+  - `169.254.170.2`;
+  - `168.63.129.16`;
+  - `192.168.0.1`;
+  - the host address `192.168.10.131`.
+- `ping 1.1.1.1` got 0 replies.
+- The guest's NTP reached a real server over UDP 123. That is expected with
+  egress on.
+
+The evidence was wrong in one respect:
+
+- `egress_denied` was 8, not 4. Four records were UDP to
+  `255.255.255.255:68`.
+- Cause: the services stack's own broadcast DHCP replies loop back into the
+  promiscuous egress stack. The relay attributed them to the guest by
+  source, because on the legacy one-guest path an unknown source falls back
+  to slot 0. It then denied them.
+- Nothing was relayed, but the denial count and the trace were misleading.
+
+### Fix
+
+- `egressState.attachmentFor` now ignores destinations that cannot be guest
+  flows (limited broadcast, `10.0.2.255`, multicast), and packets whose
+  source is a service address.
+- Regression test: `TestEgressIgnoresServicesBroadcasts`.
+  - It runs a DHCP exchange on a legacy network with egress enabled, then
+    sends a guest UDP broadcast, then a denied unicast as a barrier.
+  - It expects exactly one denial and one trace record.
+  - With the check disabled it failed with `EgressDenied:2`, from the offer
+    and the ACK.
+
+### Second run (passed in 62 s)
+
+- `egress_denied` was 4, `egress_tcp_connections` 1, `egress_udp_flows` 1
+  (NTP) and `dns_forwarded` 6.
+- The trace held exactly the allowed fetch, the four denials with their
+  reasons ("link-local (cloud metadata)", "Azure WireServer", "private range
+  192.168.0.0/16 not in allow list", "host interface address") and the NTP
+  flow.
+- Artifacts are in
+  `.agents-workspace/tmp/test-artifacts/TestEgressGuestIntegration-*`.
+
+### Not shown
+
+- egress through an overlay (cluster or daemon);
+- x86-64, KVM, GCE or Azure;
+- `--egress-allow` in a guest.
+
+### Overlay egress (TestOverlayEgressIntegration)
+
+The test puts two guests on one in-process EC2 overlay with
+`Egress: public`, sharing one `egress.jsonl`. It needs `POUF_INTEGRATION=1`
+and `POUF_TEST_EGRESS=1`.
+
+It passed on two architectures, both under TCG on the ARM64 host:
+
+- Debian 12 ARM64: 129 s.
+- Debian 12 x86-64 (`6.1.0-54-cloud-amd64`, Bazel `qemu_nitro_tcg`
+  emulator): 148 s.
+
+In the x86-64 run, each instance:
+
+- fetched the Debian Release file over egress;
+- reached its peer's SSH port by name (overlay-internal, not relayed);
+- had `169.254.170.2`, `192.168.0.1` and the host address refused within
+  5 s.
+
+The shared trace had exactly 1 allowed TCP and 3 denials per instance, each
+attributed to `a` or `b`, with reasons "link-local (cloud metadata)",
+"private range 192.168.0.0/16 not in allow list" and "host interface
+address". It also had 3 allowed UDP flows per instance: NTP, plus DNS
+forwarded by the relay to the upstreams.
+
+Still not shown in a guest:
+
+- `--egress-allow`;
+- the `pouf network up --egress` daemon path;
+- KVM, GCE and Azure.

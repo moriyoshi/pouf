@@ -2225,8 +2225,27 @@ with Debian 12 on both ARM64 and x86-64 guests under TCG on an ARM64 host. Its
 runs enable `--capture-network`, and its user data prints the guest's network
 state to the serial console.
 
+The egress guest test contacts the real internet, so it needs a second opt-in.
+It boots one guest with `--egress public` and checks from inside it that:
+- `deb.debian.org` resolves through DNS forwarding;
+- an HTTP fetch returns 200;
+- link-local `169.254.170.2`, the Azure WireServer, a private address and one
+  of the host's own addresses are each refused within 5 s;
+- `ping` to an outside address fails.
+
+On the host it checks the report counters and the `egress.jsonl` reasons:
+
+```sh
+POUF_INTEGRATION=1 POUF_TEST_EGRESS=1 \
+POUF_CLOUD_INIT_IMAGE=/path/to/genericcloud.qcow2 \
+POUF_CLOUD_INIT_USER=debian \
+go test -v -timeout 15m ./internal/qemu -run TestEgressGuestIntegration
+```
+
+It has passed with Debian 12 ARM64 under TCG on an EC2 run.
+
 Integration tests that use the shared artifact helper (currently the overlay
-test) keep their run directories when they fail. Set `POUF_TEST_ARTIFACTS=DIR`
+and egress tests) keep their run directories when they fail. Set `POUF_TEST_ARTIFACTS=DIR`
 to keep them under `DIR/TEST-TIMESTAMP/` even when they pass. On failure, the
 test output names the directory and includes the tails of each run's
 `assertions.jsonl`, `provisioning.log`, `guest-diagnostics/index.json`,

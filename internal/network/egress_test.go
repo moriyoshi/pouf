@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/insomniacslk/dhcp/dhcpv4"
 	"golang.org/x/net/dns/dnsmessage"
 	"gvisor.dev/gvisor/pkg/tcpip"
 	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
@@ -1134,5 +1136,56 @@ func TestEgressLegacyNetwork(t *testing.T) {
 	}
 	if _, err := New(context.Background(), Config{Egress: &EgressConfig{Allow: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}}}); err == nil {
 		t.Fatal("legacy New accepted a never-allow CIDR")
+	}
+}
+
+// The services stack's own broadcast DHCP replies loop back into the
+// promiscuous egress stack. They are not guest flows and must not be relayed,
+// counted as denials or traced. A guest run showed four such false denials to
+// 255.255.255.255:68 before this was fixed.
+func TestEgressIgnoresServicesBroadcasts(t *testing.T) {
+	trace := &lockedBuffer{}
+	n, err := New(context.Background(), Config{Egress: &EgressConfig{
+		Trace:     trace,
+		hostAddrs: func() ([]netip.Addr, error) { return nil, nil },
+		dialer: func(context.Context, string, string) (net.Conn, error) {
+			t.Error("relay dialed for a non-guest flow")
+			return nil, errors.New("unexpected dial")
+		},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	guest := testGuest(t, n)
+	conn, err := listenUDP(guest, "", 68, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(liveness))
+	mac, _ := net.ParseMAC(GuestMAC)
+	discover, _ := dhcpv4.NewDiscovery(mac)
+	offer := exchangeDHCP(t, conn, discover)
+	request, _ := dhcpv4.NewRequestFromOffer(offer)
+	if ack := exchangeDHCP(t, conn, request); ack.MessageType() != dhcpv4.MessageTypeAck {
+		t.Fatalf("ack: %s", ack.Summary())
+	}
+	// A guest datagram to the limited broadcast is not a flow either.
+	if _, err := conn.WriteTo([]byte("x"), &net.UDPAddr{IP: net.IPv4bcast, Port: 9}); err != nil {
+		t.Fatal(err)
+	}
+	// Barrier: a denied unicast flow is traced after anything sent earlier.
+	if _, err := conn.WriteTo([]byte("y"), &net.UDPAddr{IP: net.ParseIP("10.9.9.9"), Port: 9}); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(liveness)
+	for n.Snapshot().EgressDenied == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if s := n.Snapshot(); s.EgressDenied != 1 || s.EgressUDPFlows != 0 {
+		t.Fatalf("broadcasts were treated as flows: %+v", s)
+	}
+	if recs := trace.records(t); len(recs) != 1 || recs[0].Dst != "10.9.9.9:9" || recs[0].Verdict != "denied" {
+		t.Fatalf("trace: %+v", recs)
 	}
 }
