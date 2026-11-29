@@ -16,9 +16,10 @@ addresses.
 - One provider per overlay (`ec2`, `gce`, `azure` or `none`). The provider
   decides DHCP options, DNS addresses and which metadata addresses exist.
 - Guest-to-guest traffic is allowed inside an overlay.
-- No egress. As in the isolated network, the services stack has no
-  forwarding, NAT, promiscuous mode or default route, and never dials host
-  sockets for the guest.
+- No egress unless it is explicitly enabled; see "Egress". Without it, as in
+  the isolated network, the services stack has no forwarding, NAT,
+  promiscuous mode or default route, and never dials host sockets for the
+  guest.
 - QEMU runner (`internal/qemu`) only. The Azure runners keep their private
   networks for now.
 
@@ -219,6 +220,91 @@ MAC.
   addresses to that socket. SSH dials are spliced the other way.
   - The run's control connection is its lease. When it closes (the run
     exits or crashes), the daemon detaches the port.
+
+## Egress
+
+Egress is off by default, and every run stays hermetic unless the run or
+overlay explicitly enables it. When it is enabled, the services stack relays
+guest-initiated TCP connections and UDP flows to host sockets, subject to one
+policy. The policy is checked when the host socket is dialed, using the
+destination IP from the guest's packet.
+
+### Policy
+
+| Destination | Default (`public`) | With `allow` CIDRs |
+| --- | --- | --- |
+| Public IPv4 unicast | allowed | allowed |
+| RFC 1918 `10/8`, `172.16/12`, `192.168/16`; CGNAT `100.64/10`; benchmarking `198.18/15`; `192.0.0/24` | denied | allowed if inside an allow CIDR |
+| Loopback `127/8`, `0/8`, link-local `169.254/16` (cloud metadata), `168.63.129.16` (Azure WireServer), multicast `224/4`, reserved `240/4`, broadcast | always denied | always denied |
+| Any address of a host interface, checked at dial time | always denied | always denied |
+| The overlay's own subnet `10.0.2.0/24` | never relayed; routed inside the overlay | same |
+
+Further limits:
+
+- Egress is IPv4 only.
+- ICMP is not relayed, and the router drops it before the services stack sees
+  it. A promiscuous stack would otherwise answer a guest's ping to any
+  address and fake reachability. Pings to the gateway and other service
+  addresses still work.
+- A guest packet to a denied destination gets a TCP RST, and for UDP is
+  silently dropped. Each denial is counted and traced.
+- Allow CIDRs must be IPv4. A CIDR that lies wholly inside the always-denied
+  set is rejected. A wider CIDR such as `0.0.0.0/0` is accepted, but never
+  overrides the always-denied set or the host's addresses.
+
+### Mechanism
+
+- The router hands off-subnet unicast IPv4 from a port to the services stack
+  only when egress is enabled. Without egress it is still dropped as
+  unroutable.
+- The services stack runs in promiscuous mode with spoofing allowed, and has
+  a default route. That lets it terminate a connection for any destination
+  address.
+- Bound service listeners (DNS, metadata, WireServer) keep priority over the
+  relay.
+- A TCP forwarder completes the guest handshake only after a host dial to the
+  same address and port succeeds, so a refused or denied dial reaches the
+  guest as a reset. It then splices both directions.
+- UDP flows get a per-flow host socket, which closes after 60 s idle.
+- Bounds:
+  - 256 concurrent TCP connections and 256 UDP flows per attachment. A flow
+    refused at the cap counts as denied;
+  - a 10 s dial timeout;
+  - per-direction byte counters.
+
+### DNS
+
+With egress enabled, names outside the local fixtures are forwarded to
+upstream resolvers. The local fixtures are `*.pouf.internal`, `pouf.local`,
+the metadata names, and `*.google.internal` for GCE.
+
+- The query bytes are forwarded unchanged over UDP. TCP is used when the
+  answer comes back truncated.
+- The upstreams default to the host's `/etc/resolv.conf` nameservers and can
+  be configured.
+- These upstreams are the only host addresses the relay ever contacts on the
+  guest's behalf, apart from allowed destinations. A loopback upstream such as
+  `127.0.0.53` is contacted by the host itself and is not reachable from the
+  guest.
+- An answer that points at a denied address is returned unchanged, because
+  the connect-time policy still blocks the connection.
+
+### Evidence
+
+- **Snapshot:** `egress` becomes `"public"`, or `"public+allow:CIDR,..."`.
+- **Counters per attachment:**
+  - `egress_tcp_connections`, `egress_udp_flows` and `egress_denied`;
+  - `egress_bytes_to_host` and `egress_bytes_to_guest`;
+  - `dns_forwarded`.
+- **Trace:** a bounded `egress.jsonl` in the run directory, capped at 8 MiB
+  with drops counted.
+  - It has one record per flow, written when the flow ends.
+  - Fields: `time` (flow start), `instance`, `proto`, `dst`, `verdict`,
+    `reason`, `bytes_to_host`, `bytes_to_guest` and `duration_ms`.
+  - `verdict` is `allowed`, `denied`, or `error` for a failed host dial.
+  - Payloads are never recorded.
+- **Report:** the `network-services` detail states that egress was enabled
+  and the run was not hermetic.
 
 ## Claims
 

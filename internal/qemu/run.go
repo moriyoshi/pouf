@@ -67,7 +67,9 @@ func writeAzureARM64Installer(path string) error {
 type RunOptions struct {
 	// AttachNetwork joins the run to the overlay named by Config.Overlay
 	// when Config.Network is "overlay"; it is unused otherwise.
-	AttachNetwork       NetworkAttacher
+	AttachNetwork NetworkAttacher
+	// Invocation, if set, is recorded in the report.
+	Invocation          *report.Invocation
 	AzureMetadata       azure.Config
 	OnMetadataReady     func(string)
 	GCEMetadata         gce.Config
@@ -158,6 +160,7 @@ func Run(ctx context.Context, opts RunOptions) (*report.Report, error) {
 		return nil, err
 	}
 	r := &report.Report{
+		Invocation:          opts.Invocation,
 		StartupScriptSHA256: startupDigest, Profile: cfg.Profile, EBSVolumeID: cfg.EBSVolumeID, GCEDiskDeviceName: cfg.GCEDiskDeviceName, Network: network.Snapshot{Mode: cfg.Network, Egress: "denied"},
 		SchemaVersion: 1, Scope: "boot-observation", StartedAt: time.Now().UTC(),
 		Image: opts.Image, Architecture: cfg.Arch, Boot: cfg.Boot, Accelerator: cfg.Accel, Directory: dir,
@@ -795,7 +798,21 @@ func execute(ctx context.Context, opts RunOptions, cfg Config, r *report.Report)
 				return fail(err)
 			}
 		}
-		netConfig := network.Config{ObserveARP: opts.onARP, WireServer: wireHandler, HostPlugin: hostPluginHandler, MetadataProvider: cfg.Metadata, SocketPath: filepath.Join(controlDir, "network.sock"), Metadata: handler, SSH: cfg.SSH, SSHPort: cfg.SSHPort, MTU: guestNetworkMTU(cfg), Capture: capture}
+		var egressCfg *network.EgressConfig
+		if lease == nil && cfg.EgressEnabled() {
+			var traceFile *os.File
+			egressCfg, traceFile, err = openEgress(cfg, r.Directory)
+			if err != nil {
+				return fail(err)
+			}
+			// Registered before the network's own defer, so the file closes after the network.
+			defer func() {
+				if closeErr := traceFile.Close(); closeErr != nil {
+					r.Add("egress-trace-close", report.Inconclusive, false, fmt.Sprintf("close %s: %v", egressTraceName, closeErr))
+				}
+			}()
+		}
+		netConfig := network.Config{Egress: egressCfg, ObserveARP: opts.onARP, WireServer: wireHandler, HostPlugin: hostPluginHandler, MetadataProvider: cfg.Metadata, SocketPath: filepath.Join(controlDir, "network.sock"), Metadata: handler, SSH: cfg.SSH, SSHPort: cfg.SSHPort, MTU: guestNetworkMTU(cfg), Capture: capture}
 		if lease != nil {
 			guestNetwork, err = lease.Start(ctx, NetworkHandlers{Metadata: handler, WireServer: wireHandler, HostPlugin: hostPluginHandler})
 		} else {
@@ -807,21 +824,34 @@ func execute(ctx context.Context, opts RunOptions, cfg Config, r *report.Report)
 		if err != nil {
 			return fail(fmt.Errorf("guest network: %w", err))
 		}
+		joined := ""
+		if lease != nil {
+			joined = fmt.Sprintf("Joined overlay %q as %s (%s, %s)", cfg.Overlay, cfg.InstanceName, guestIP, guestMAC)
+		}
 		defer func() {
 			guestNetwork.Close()
 			r.Network = guestNetwork.Snapshot()
 			if capture != nil {
 				r.Add("network-capture", report.Inconclusive, false, networkCaptureDetail(r.Network))
 			}
+			if egressEnabled(r.Network) {
+				var dropped uint64
+				if d, ok := guestNetwork.(interface{ EgressTraceDropped() uint64 }); ok {
+					dropped = d.EgressTraceDropped()
+				}
+				// Replace the start-up counts with the final ones.
+				for i := range r.Checks {
+					if r.Checks[i].Name == "network-services" {
+						r.Checks[i].Detail = networkServicesDetail(joined, r.Network, egressCfg != nil, dropped)
+					}
+				}
+				r.Add("egress", report.Inconclusive, false, egressDetail(r.Network, egressCfg != nil, dropped))
+			}
 		}()
 		r.Network = guestNetwork.Snapshot()
 		networkErrors = guestNetwork.Errors()
 		verificationOptions.Dial = guestNetwork.DialGuestSSH
-		if lease != nil {
-			r.Add("network-services", report.Passed, true, fmt.Sprintf("Joined overlay %q as %s (%s, %s); host/internet egress is denied. Guest connectivity is not inferred from service startup.", cfg.Overlay, cfg.InstanceName, guestIP, guestMAC))
-		} else {
-			r.Add("network-services", report.Passed, true, "Isolated DHCP and local DNS started; host/internet egress is denied. Guest connectivity is not inferred from service startup.")
-		}
+		r.Add("network-services", report.Passed, true, networkServicesDetail(joined, r.Network, egressCfg != nil, 0))
 		if opts.OnNetworkReady != nil {
 			opts.OnNetworkReady(r.Network)
 		}
@@ -1626,4 +1656,56 @@ func networkCaptureDetail(s network.Snapshot) string {
 		d += " Capture stopped after a write error: " + s.CaptureError + "."
 	}
 	return d
+}
+
+const egressTraceName = "egress.jsonl"
+
+// openEgress creates the run's egress trace file and the engine configuration
+// that writes to it. The caller closes the file after the network closes.
+func openEgress(cfg Config, dir string) (*network.EgressConfig, *os.File, error) {
+	f, err := os.OpenFile(filepath.Join(dir, egressTraceName), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return nil, nil, fmt.Errorf("create egress trace: %w", err)
+	}
+	ec, err := network.NewEgressConfig(cfg.EgressAllow, cfg.EgressDNS, f)
+	if err != nil {
+		f.Close()
+		return nil, nil, err
+	}
+	return ec, f, nil
+}
+
+func egressEnabled(s network.Snapshot) bool { return s.Egress != "" && s.Egress != "denied" }
+
+// egressTraceNote says where the flow records of a run went.
+func egressTraceNote(local bool, dropped uint64) string {
+	note := "trace kept by the overlay"
+	if local {
+		note = "trace in " + egressTraceName
+	}
+	if dropped > 0 {
+		note += fmt.Sprintf(" (%d trace records dropped)", dropped)
+	}
+	return note
+}
+
+// networkServicesDetail is the network-services check text. joined is the
+// "Joined overlay ..." prefix of an overlay run, or "" for the one-guest
+// network. The denied text is fixed; see QUALITY_GATE.md before changing it.
+func networkServicesDetail(joined string, s network.Snapshot, localTrace bool, dropped uint64) string {
+	base := joined
+	if base == "" {
+		base = "Isolated DHCP and local DNS started"
+	}
+	if !egressEnabled(s) {
+		return base + "; host/internet egress is denied. Guest connectivity is not inferred from service startup."
+	}
+	return fmt.Sprintf("%s; egress %s is enabled, so this run is not hermetic and reaches real networks: %d TCP connections, %d UDP flows, %d denied; %s. Guest connectivity is not inferred from service startup.",
+		base, s.Egress, s.EgressTCPConnections, s.EgressUDPFlows, s.EgressDenied, egressTraceNote(localTrace, dropped))
+}
+
+// egressDetail is the informational egress check text.
+func egressDetail(s network.Snapshot, localTrace bool, dropped uint64) string {
+	return fmt.Sprintf("Egress %s: %d TCP connections, %d UDP flows, %d denied, %d bytes to host, %d bytes to guest; %s. The run is not hermetic.",
+		s.Egress, s.EgressTCPConnections, s.EgressUDPFlows, s.EgressDenied, s.EgressBytesToHost, s.EgressBytesToGuest, egressTraceNote(localTrace, dropped))
 }

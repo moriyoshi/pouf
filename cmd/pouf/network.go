@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -13,6 +12,9 @@ import (
 	"syscall"
 	"text/tabwriter"
 
+	"pouf/internal/cliconfig"
+	"pouf/internal/clikit"
+	"pouf/internal/network"
 	"pouf/internal/overlay"
 	"pouf/internal/qemu"
 )
@@ -20,60 +22,86 @@ import (
 // networkBase locates the overlay runtime directories. Tests replace it.
 var networkBase = overlay.DefaultBase
 
-const networkUsage = `usage:
-  pouf network up --name NAME --provider ec2|gce|azure|none [--mtu N]
-  pouf network ls
-  pouf network down NAME`
-
-// networkCommand manages overlay daemons; see docs/OVERLAY.md "Overlay daemon".
-func networkCommand(ctx context.Context, args []string, out, stderr io.Writer) error {
-	if len(args) == 0 {
-		return errors.New(networkUsage)
-	}
-	switch args[0] {
-	case "up":
-		return networkUp(ctx, args[1:], stderr)
-	case "ls":
-		return networkLs(ctx, args[1:], out, stderr)
-	case "down":
-		return networkDown(ctx, args[1:], stderr)
-	case "-h", "--help", "help":
-		_, _ = fmt.Fprintln(stderr, networkUsage)
-		return nil
-	}
-	return fmt.Errorf("unknown network command %q\n%s", args[0], networkUsage)
+// networkCmd groups the overlay daemon commands; see docs/OVERLAY.md "Overlay daemon".
+type networkCmd struct {
+	Up   networkUpCmd   `cmd:"" help:"Run an overlay network daemon in the foreground."`
+	Ls   networkLsCmd   `cmd:"" help:"List running overlay networks."`
+	Down networkDownCmd `cmd:"" help:"Stop the overlay network NAME."`
 }
 
-func networkUp(ctx context.Context, args []string, stderr io.Writer) error {
-	f := flag.NewFlagSet("network up", flag.ContinueOnError)
-	f.SetOutput(stderr)
-	name := f.String("name", "", "overlay name (lowercase DNS label)")
-	provider := f.String("provider", "", "provider profile: ec2, gce, azure or none")
-	mtu := f.Uint("mtu", 0, "MTU (0 means the default)")
-	if err := f.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
+// networkCommand parses and runs "pouf network" arguments.
+func networkCommand(ctx context.Context, args []string, out, stderr io.Writer) error {
+	var c networkCmd
+	return parseRun(&env{ctx: ctx, out: out, stderr: stderr}, &c, "pouf network", "", args)
+}
+
+type networkUpCmd struct {
+	cliconfig.Flags
+
+	Name     string `name:"name" help:"overlay name (lowercase DNS label)"`
+	Provider string `name:"provider" help:"provider profile: ec2, gce, azure or none"`
+	MTU      uint   `name:"mtu" help:"MTU (0 means the default)"`
+
+	Egress      string      `name:"egress" default:"denied" help:"denied (hermetic, default) or public (relay guest TCP/UDP to real networks under the egress policy; the overlay is then not hermetic)"`
+	EgressAllow clikit.List `name:"egress-allow" placeholder:"CIDR" help:"IPv4 private range guests may also reach with --egress public; repeatable"`
+	EgressDNS   clikit.List `name:"egress-dns" placeholder:"ADDR[:PORT]" help:"upstream DNS resolver for names outside the local fixtures (port 53 by default); repeatable"`
+	EgressTrace string      `name:"egress-trace" cfgpath:"path" placeholder:"FILE" help:"egress flow trace file (default: egress.jsonl in the runtime directory)"`
+}
+
+// egressOptions validates --egress, --egress-allow and --egress-dns and
+// returns the engine configuration. A nil configuration means denied. The
+// trace is attached by the caller.
+func egressOptions(mode string, allow, dns []string) (*network.EgressConfig, error) {
+	switch mode {
+	case "", "denied":
+		if len(allow) > 0 || len(dns) > 0 {
+			return nil, errors.New("--egress-allow and --egress-dns require --egress public")
 		}
-		return err
+		return nil, nil
+	case "public":
+		return network.NewEgressConfig(allow, dns, nil)
 	}
-	if f.NArg() != 0 {
-		return fmt.Errorf("unexpected argument %q", f.Arg(0))
-	}
+	return nil, fmt.Errorf("--egress must be denied or public, not %q", mode)
+}
+
+func (c *networkUpCmd) Run(e *env) error {
+	ctx, stderr := e.ctx, e.stderr
+	name, provider, mtu := &c.Name, &c.Provider, &c.MTU
 	if !qemu.ValidOverlayName(*name) {
 		return fmt.Errorf("--name %q must be a lowercase DNS label", *name)
 	}
 	if *mtu > 0xffff {
 		return fmt.Errorf("--mtu %d is out of range", *mtu)
 	}
+	egress, err := egressOptions(c.Egress, c.EgressAllow, c.EgressDNS)
+	if err != nil {
+		return err
+	}
+	if c.EgressTrace != "" && egress == nil {
+		return errors.New("--egress-trace requires --egress public")
+	}
 	base, trusted := networkBase()
+	if egress != nil {
+		tracePath := c.EgressTrace
+		if tracePath == "" {
+			tracePath = filepath.Join(overlay.NetworkDir(base, *name), "egress.jsonl")
+		}
+		trace, err := openEgressTrace(tracePath, overlay.NetworkDir(base, *name), trusted)
+		if err != nil {
+			return err
+		}
+		defer trace.Close()
+		egress.Trace = trace
+		_, _ = fmt.Fprintf(stderr, "egress %s enabled: guests reach real networks; trace %s\n", egress.Label(), tracePath)
+	}
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	srv, err := overlay.NewServer(ctx, overlay.Config{Name: *name, Provider: *provider, MTU: uint16(*mtu), Base: base, Trusted: trusted})
+	srv, err := overlay.NewServer(ctx, overlay.Config{Name: *name, Provider: *provider, MTU: uint16(*mtu), Base: base, Trusted: trusted, Egress: egress})
 	if err != nil {
 		return err
 	}
 	defer srv.Close()
-	_, _ = fmt.Fprintf(stderr, "pouf network %s (%s) listening on %s\n", *name, *provider, srv.SocketPath())
+	_, _ = fmt.Fprintf(stderr, "pouf network %s (%s, egress %s) listening on %s\n", *name, *provider, egress.Label(), srv.SocketPath())
 	select {
 	case <-srv.Done():
 	case <-ctx.Done():
@@ -82,44 +110,34 @@ func networkUp(ctx context.Context, args []string, stderr io.Writer) error {
 	return nil
 }
 
-func networkLs(ctx context.Context, args []string, out, stderr io.Writer) error {
-	f := flag.NewFlagSet("network ls", flag.ContinueOnError)
-	f.SetOutput(stderr)
-	if err := f.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
-		return err
-	}
+type networkLsCmd struct{}
+
+func (c *networkLsCmd) Run(e *env) error {
 	base, _ := networkBase()
-	live, err := overlay.List(ctx, base)
+	live, err := overlay.List(e.ctx, base)
 	if err != nil {
 		return err
 	}
-	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-	_, _ = fmt.Fprintln(w, "NAME\tPROVIDER\tINSTANCES")
+	w := tabwriter.NewWriter(e.out, 0, 4, 2, ' ', 0)
+	_, _ = fmt.Fprintln(w, "NAME\tPROVIDER\tEGRESS\tINSTANCES")
 	for _, st := range live {
-		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\n", st.Name, st.Provider, strings.Join(st.Instances(), ","))
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", st.Name, st.Provider, egressLabel(st.Egress), strings.Join(st.Instances(), ","))
 	}
 	return w.Flush()
 }
 
-func networkDown(ctx context.Context, args []string, stderr io.Writer) error {
-	f := flag.NewFlagSet("network down", flag.ContinueOnError)
-	f.SetOutput(stderr)
-	if err := f.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
-		return err
-	}
-	if f.NArg() != 1 || !qemu.ValidOverlayName(f.Arg(0)) {
+type networkDownCmd struct {
+	Args []string `arg:"" optional:"" name:"name" sep:"none" help:"overlay name"`
+}
+
+func (c *networkDownCmd) Run(e *env) error {
+	if len(c.Args) != 1 || !qemu.ValidOverlayName(c.Args[0]) {
 		return errors.New("usage: pouf network down NAME")
 	}
 	base, _ := networkBase()
-	sock := filepath.Join(overlay.NetworkDir(base, f.Arg(0)), overlay.ControlSocketName)
-	if err := overlay.Down(ctx, sock); err != nil {
-		return fmt.Errorf("overlay %q: %w", f.Arg(0), err)
+	sock := filepath.Join(overlay.NetworkDir(base, c.Args[0]), overlay.ControlSocketName)
+	if err := overlay.Down(e.ctx, sock); err != nil {
+		return fmt.Errorf("overlay %q: %w", c.Args[0], err)
 	}
 	return nil
 }
@@ -136,4 +154,25 @@ func overlayAttacher(ctx context.Context, name string) (qemu.NetworkAttacher, fu
 		return nil, nil, fmt.Errorf("overlay %q is not running (start it with pouf network up): %w", name, err)
 	}
 	return a, func() {}, nil
+}
+
+func egressLabel(l string) string {
+	if l == "" {
+		return "denied"
+	}
+	return l
+}
+
+// openEgressTrace opens the daemon's egress trace for appending (an earlier
+// daemon's records are kept, and a live daemon's file is never truncated).
+// The runtime directory is created first because the default trace lives in it.
+func openEgressTrace(path, runtimeDir, trusted string) (*os.File, error) {
+	if err := overlay.EnsureDir(runtimeDir, trusted); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open egress trace: %w", err)
+	}
+	return f, nil
 }

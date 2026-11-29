@@ -26,6 +26,10 @@ type Config struct {
 	// Base holds one directory per network. Trusted is its already-trusted
 	// ancestor; see EnsureDir. Use DefaultBase for both.
 	Base, Trusted string
+	// Egress enables policy-controlled egress for every guest on the
+	// overlay; nil denies it. The caller owns Egress.Trace and closes it
+	// after the server stops.
+	Egress *network.EgressConfig
 }
 
 // Server is a running overlay daemon.
@@ -107,6 +111,7 @@ func NewServer(ctx context.Context, cfg Config) (*Server, error) {
 	fab, err := network.NewFabric(fctx, network.FabricConfig{
 		Name: cfg.Name, Provider: provider, MTU: cfg.MTU,
 		Metadata: provider != "", WireServer: provider == "azure", HostPlugin: provider == "azure",
+		Egress: cfg.Egress,
 	})
 	if err != nil {
 		cancel()
@@ -255,7 +260,8 @@ func (s *Server) handle(c net.Conn) {
 func (s *Server) status() *Status {
 	cfg := s.fabric.Config()
 	p := s.cfg.Provider
-	return &Status{Name: s.cfg.Name, Provider: p, MTU: cfg.MTU, PID: os.Getpid(), Socket: s.sock, Fabric: s.fabric.Snapshot()}
+	snap := s.fabric.Snapshot()
+	return &Status{Name: s.cfg.Name, Provider: p, MTU: cfg.MTU, PID: os.Getpid(), Socket: s.sock, Egress: snap.Egress, Fabric: snap}
 }
 
 func (s *Server) lookup(id string) *session {

@@ -1,0 +1,10 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+package(default_visibility = ["//visibility:public"])
+
+go_library(
+    name = "clikit",
+    srcs = ["clikit.go"],
+    importpath = "pouf/internal/clikit",
+    deps = ["@com_github_alecthomas_kong//:kong"],
+)

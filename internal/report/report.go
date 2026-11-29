@@ -55,7 +55,24 @@ type AzureFabric struct {
 	NotReady   uint64 `json:"not_ready_reports"`
 	LastState  string `json:"last_state,omitempty"`
 }
+
+// ConfigFile is a configuration file that contributed to a run.
+type ConfigFile struct {
+	Path   string `json:"path"`
+	SHA256 string `json:"sha256"`
+}
+
+// Invocation records how a run was configured so that it can be repeated
+// without the original configuration files. File-valued options such as
+// --ssh-key and --user-data appear as paths only, never as contents.
+type Invocation struct {
+	ConfigFiles  []ConfigFile   `json:"config_files,omitempty"`
+	ProfileChain []string       `json:"profile_chain,omitempty"`
+	Options      map[string]any `json:"options,omitempty"`
+}
+
 type Report struct {
+	Invocation                  *Invocation        `json:"invocation,omitempty"`
 	QEMUBinaryPath              string             `json:"qemu_binary,omitempty"`
 	VMBusBackendEvidence        string             `json:"vmbus_backend_evidence,omitempty"`
 	VMBusHeartbeatEvidence      string             `json:"vmbus_heartbeat_evidence,omitempty"`

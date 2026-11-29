@@ -1,4 +1,4 @@
-load("@rules_go//go:def.bzl", "go_library")
+load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -11,8 +11,19 @@ go_library(
     name = "msvmcli",
     srcs = ["cli.go", "platform_linux_arm64.go", "platform_other.go"],
     importpath = "pouf/internal/msvmcli",
-    deps = select({
+    deps = [
+        "//internal/cliconfig",
+        "//internal/clikit",
+        "@com_github_alecthomas_kong//:kong",
+    ] + select({
         ":linux_arm64": ["//internal/hyperv/msvm", "//internal/provider/azure"],
         "//conditions:default": [],
     }),
+)
+
+go_test(
+    name = "msvmcli_test",
+    srcs = ["cli_test.go"],
+    embed = [":msvmcli"],
+    deps = ["//internal/clikit"],
 )

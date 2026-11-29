@@ -44,6 +44,8 @@ type FabricConfig struct {
 	// Metadata, WireServer and HostPlugin select which service addresses
 	// exist. Handlers are supplied per attachment.
 	Metadata, WireServer, HostPlugin bool
+	// Egress enables policy-controlled egress; nil denies it.
+	Egress *EgressConfig
 }
 
 // AttachConfig describes one guest port.
@@ -71,12 +73,17 @@ type AttachmentSnapshot struct {
 
 // FabricSnapshot summarizes the fabric and every attachment ever made, in slot order.
 type FabricSnapshot struct {
-	Provider    string               `json:"provider,omitempty"`
-	Subnet      string               `json:"subnet"`
-	Gateway     string               `json:"gateway"`
-	DNS         string               `json:"dns"`
-	MTU         uint16               `json:"mtu"`
-	Attachments []AttachmentSnapshot `json:"attachments"`
+	Provider string `json:"provider,omitempty"`
+	Subnet   string `json:"subnet"`
+	Gateway  string `json:"gateway"`
+	DNS      string `json:"dns"`
+	MTU      uint16 `json:"mtu"`
+	// Egress is "denied" or the egress label (for example "public" or
+	// "public+allow:10.1.0.0/16"); EgressTraceDropped counts trace records
+	// that were not written.
+	Egress             string               `json:"egress"`
+	EgressTraceDropped uint64               `json:"egress_trace_dropped,omitempty"`
+	Attachments        []AttachmentSnapshot `json:"attachments"`
 }
 
 // connSet tracks open connections so Close can interrupt blocked I/O.
@@ -136,7 +143,8 @@ type Fabric struct {
 	legacy bool // single-guest compatibility, see New
 	stack  *stack.Stack
 	link   *channel.Endpoint
-	dns    string // resolver address advertised by DHCP
+	dns    string       // resolver address advertised by DHCP
+	egress *egressState // nil when egress is denied
 
 	http        *http.Server
 	closers     []io.Closer
@@ -200,6 +208,11 @@ func newFabric(ctx context.Context, cfg FabricConfig, legacy bool) (_ *Fabric, e
 			return nil, fmt.Errorf("host plugin requires Azure WireServer")
 		}
 	}
+	if cfg.Egress != nil {
+		if cfg.Egress, err = cfg.Egress.validate(); err != nil {
+			return nil, err
+		}
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	mac, _ := net.ParseMAC(GatewayMAC)
 	link := channel.New(256, uint32(cfg.MTU)+header.EthernetMinimumSize, tcpip.LinkAddress(mac))
@@ -254,8 +267,15 @@ func newFabric(ctx context.Context, cfg FabricConfig, legacy bool) (_ *Fabric, e
 		{Destination: subnet, NIC: 1},
 		{Destination: tcpip.AddressWithPrefix{Address: address("255.255.255.255"), PrefixLen: 32}.Subnet(), NIC: 1},
 	})
-	// There is no forwarding/NAT handler, promiscuous mode, or default route.
-	// Packets to anything except the explicitly assigned local addresses stop here.
+	// Unless egress is enabled there is no forwarding/NAT handler, promiscuous
+	// mode, or default route. Packets to anything except the explicitly
+	// assigned local addresses stop here.
+	if cfg.Egress != nil {
+		f.egress = newEgress(f, cfg.Egress)
+		if err = f.egress.install(s); err != nil {
+			return nil, err
+		}
+	}
 	if f.dhcp, err = listenUDP(s, "", 67, true); err != nil {
 		return nil, err
 	}
@@ -450,7 +470,10 @@ func (f *Fabric) Snapshot() FabricSnapshot {
 	f.mu.RLock()
 	atts := slices.Clone(f.atts)
 	f.mu.RUnlock()
-	s := FabricSnapshot{Provider: f.cfg.Provider, Subnet: Subnet, Gateway: GatewayIP, DNS: f.dns, MTU: f.cfg.MTU, Attachments: make([]AttachmentSnapshot, 0, len(atts))}
+	s := FabricSnapshot{Provider: f.cfg.Provider, Subnet: Subnet, Gateway: GatewayIP, DNS: f.dns, MTU: f.cfg.MTU, Egress: "denied", EgressTraceDropped: f.EgressTraceDropped(), Attachments: make([]AttachmentSnapshot, 0, len(atts))}
+	if f.egress != nil {
+		s.Egress = f.egress.label
+	}
 	for _, a := range atts {
 		s.Attachments = append(s.Attachments, AttachmentSnapshot{Name: a.name, Slot: a.slot, Attached: a.live.Load(), Snapshot: a.Snapshot()})
 	}
@@ -489,6 +512,7 @@ func (f *Fabric) closeResources() {
 		if f.providerTCP != nil {
 			_ = f.providerTCP.Close()
 		}
+		f.egress.shutdown()
 		f.stack.Close()
 		f.link.Close()
 	})
@@ -502,6 +526,7 @@ func (f *Fabric) Close() {
 			f.stopContext()
 		}
 		f.wg.Wait()
+		f.egress.wait()
 		f.mu.RLock()
 		atts := slices.Clone(f.atts)
 		f.mu.RUnlock()
@@ -546,6 +571,7 @@ type Attachment struct {
 	offers, acks, queries, unroutable          atomic.Uint64
 	metadata, wireRequests, hostPluginRequests atomic.Uint64
 	spoofed, unroutableFrames                  atomic.Uint64
+	eg                                         egressCounters
 }
 
 // reservedNames are DNS fixtures that an attachment name must not shadow.
@@ -682,6 +708,10 @@ func (a *Attachment) Snapshot() Snapshot {
 	s.UnroutableGuestReplies = a.unroutable.Load()
 	s.SpoofedFramesDropped = a.spoofed.Load()
 	s.UnroutableFramesDropped = a.unroutableFrames.Load()
+	if a.f.egress != nil {
+		s.Egress = a.f.egress.label
+		a.eg.fill(&s)
+	}
 	if a.cfg.Capture != nil {
 		c := a.cfg.Capture.Stats()
 		s.CaptureFrames, s.CaptureBytes, s.CaptureDropped, s.CaptureError = c.Frames, c.Bytes, c.Dropped, c.Error
@@ -944,7 +974,9 @@ func (f *Fabric) isServiceIP(ip []byte) bool {
 // frame to the services stack, as it always did.
 func (f *Fabric) forwardFromPort(src *Attachment, frame []byte) {
 	if f.legacy {
-		f.inject(frame)
+		if f.egress == nil || f.legacyAdmit(frame) {
+			f.inject(frame)
+		}
 		return
 	}
 	var dst [6]byte
@@ -1025,6 +1057,9 @@ func (f *Fabric) routeIPv4(src *Attachment, frame, ip []byte, dst [6]byte) {
 		out := bytes.Clone(frame)
 		copy(out[0:], gatewayMACAddr)
 		f.inject(out)
+		return
+	}
+	if f.egressRoute(frame, ip, dst) {
 		return
 	}
 	var key [4]byte

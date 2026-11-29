@@ -34,32 +34,37 @@ type Config struct {
 	ProviderHardware           bool   `json:"provider_hardware,omitempty"`
 	VerifyGuestNetwork         bool   `json:"verify_guest_network,omitempty"`
 	CaptureNetwork             bool   `json:"capture_network,omitempty"`
-	VerifyVMBusHeartbeat       bool   `json:"verify_vmbus_heartbeat"`
-	VerifyGuestAgent           bool   `json:"verify_guest_agent"`
-	VerifyStartupScript        bool   `json:"verify_startup_script"`
-	VerifyReprovisioning       bool   `json:"verify_reprovisioning"`
-	VerifyReboot               bool   `json:"verify_reboot"`
-	AllowGuestReboot           bool   `json:"allow_guest_reboot,omitempty"`
-	Profile                    string `json:"profile"`
-	VerifyProvisioning         bool   `json:"verify_provisioning"`
-	SSHUser                    string `json:"ssh_user,omitempty"`
-	Network                    string `json:"network"`
-	Overlay                    string `json:"overlay,omitempty"`
-	InstanceName               string `json:"instance_name,omitempty"`
-	NetworkMTU                 int    `json:"network_mtu,omitempty"`
-	Metadata                   string `json:"metadata"`
-	SSH                        bool   `json:"ssh"`
-	SSHPort                    int    `json:"ssh_port"`
-	Arch                       string `json:"architecture"`
-	Boot                       string `json:"boot"`
-	Accel                      string `json:"accelerator"`
-	MemoryMiB                  int    `json:"memory_mib"`
-	CPUs                       int    `json:"cpus"`
-	DiskSizeMiB                int    `json:"disk_size_mib,omitempty"`
-	FirmwareCode               string `json:"firmware_code,omitempty"`
-	FirmwareVars               string `json:"firmware_vars,omitempty"`
-	NitroUEFIChainloader       string `json:"nitro_uefi_chainloader,omitempty"`
-	NitroUEFILoaderPath        string `json:"nitro_uefi_loader_path,omitempty"`
+	// Egress is "" or "denied" (the hermetic default) or "public"; see
+	// "Egress" in docs/OVERLAY.md. EgressAllow and EgressDNS refine "public".
+	Egress               string   `json:"egress,omitempty"`
+	EgressAllow          []string `json:"egress_allow,omitempty"`
+	EgressDNS            []string `json:"egress_dns,omitempty"`
+	VerifyVMBusHeartbeat bool     `json:"verify_vmbus_heartbeat"`
+	VerifyGuestAgent     bool     `json:"verify_guest_agent"`
+	VerifyStartupScript  bool     `json:"verify_startup_script"`
+	VerifyReprovisioning bool     `json:"verify_reprovisioning"`
+	VerifyReboot         bool     `json:"verify_reboot"`
+	AllowGuestReboot     bool     `json:"allow_guest_reboot,omitempty"`
+	Profile              string   `json:"profile"`
+	VerifyProvisioning   bool     `json:"verify_provisioning"`
+	SSHUser              string   `json:"ssh_user,omitempty"`
+	Network              string   `json:"network"`
+	Overlay              string   `json:"overlay,omitempty"`
+	InstanceName         string   `json:"instance_name,omitempty"`
+	NetworkMTU           int      `json:"network_mtu,omitempty"`
+	Metadata             string   `json:"metadata"`
+	SSH                  bool     `json:"ssh"`
+	SSHPort              int      `json:"ssh_port"`
+	Arch                 string   `json:"architecture"`
+	Boot                 string   `json:"boot"`
+	Accel                string   `json:"accelerator"`
+	MemoryMiB            int      `json:"memory_mib"`
+	CPUs                 int      `json:"cpus"`
+	DiskSizeMiB          int      `json:"disk_size_mib,omitempty"`
+	FirmwareCode         string   `json:"firmware_code,omitempty"`
+	FirmwareVars         string   `json:"firmware_vars,omitempty"`
+	NitroUEFIChainloader string   `json:"nitro_uefi_chainloader,omitempty"`
+	NitroUEFILoaderPath  string   `json:"nitro_uefi_loader_path,omitempty"`
 
 	// guestMAC is the overlay lease MAC, set by Run before building QEMU
 	// arguments. Empty means the fixed one-guest GuestMAC.
@@ -140,6 +145,9 @@ func (c Config) Normalize() (Config, error) {
 	}
 	if c.CaptureNetwork && !c.privateNetwork() {
 		return c, fmt.Errorf("--capture-network requires isolated or overlay networking, not --network none")
+	}
+	if err := c.validateEgress(); err != nil {
+		return c, err
 	}
 	if c.Metadata == "" {
 		if c.Network == "none" {
@@ -687,3 +695,31 @@ func azureARM64TCGArgs(args []string, plugin, disk, installer string) ([]string,
 
 // VerificationEnabled selects checks that require managed key delivery and SSH.
 func (c Config) VerificationEnabled() bool { return c.VerifyProvisioning || c.VerifyGuestAgent }
+
+// EgressEnabled reports whether the run's own network relays guest egress.
+func (c Config) EgressEnabled() bool { return c.Egress == "public" }
+
+// validateEgress checks the --egress* options.
+func (c Config) validateEgress() error {
+	switch c.Egress {
+	case "", "denied", "public":
+	default:
+		return fmt.Errorf("--egress must be denied or public, not %q", c.Egress)
+	}
+	if c.Network == "overlay" && (c.Egress == "public" || len(c.EgressAllow) > 0 || len(c.EgressDNS) > 0) {
+		return fmt.Errorf("egress is set by the overlay: pouf network up --egress / cluster spec egress (not --egress* on a run joining overlay:%s)", c.Overlay)
+	}
+	if c.Egress != "public" {
+		if len(c.EgressAllow) > 0 || len(c.EgressDNS) > 0 {
+			return fmt.Errorf("--egress-allow and --egress-dns require --egress public")
+		}
+		return nil
+	}
+	if !c.privateNetwork() {
+		return fmt.Errorf("--egress public requires isolated networking, not --network none")
+	}
+	if _, err := network.NewEgressConfig(c.EgressAllow, c.EgressDNS, nil); err != nil {
+		return err
+	}
+	return nil
+}

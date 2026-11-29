@@ -1,0 +1,28 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+package(default_visibility = ["//visibility:public"])
+
+go_library(
+    name = "cliconfig",
+    srcs = [
+        "config.go",
+        "file.go",
+        "parser.go",
+        "resolve.go",
+        "schema.go",
+        "show.go",
+    ],
+    importpath = "pouf/internal/cliconfig",
+    deps = [
+        "//internal/clikit",
+        "@com_github_alecthomas_kong//:kong",
+        "@com_github_burntsushi_toml//:toml",
+        "@in_yaml_go_yaml_v3//:yaml",
+    ],
+)
+
+go_test(
+    name = "cliconfig_test",
+    srcs = ["cliconfig_test.go"],
+    embed = [":cliconfig"],
+)

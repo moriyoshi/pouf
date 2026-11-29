@@ -14,7 +14,7 @@ import (
 
 func TestMSVMX64NVMeBootCLI(t *testing.T) {
 	var help bytes.Buffer
-	if err := run(context.Background(), []string{"msvm-x64", "--help"}, &bytes.Buffer{}, &help); err != nil || !strings.Contains(help.String(), "nvme-boot") || !strings.Contains(help.String(), "-bundle") || !strings.Contains(help.String(), "verify-reprovisioning") {
+	if err := run(context.Background(), []string{"msvm-x64", "--help"}, &help, &bytes.Buffer{}); err != nil || !strings.Contains(help.String(), "nvme-boot") || !strings.Contains(help.String(), "-bundle") || !strings.Contains(help.String(), "verify-reprovisioning") {
 		t.Fatalf("missing NVMe option: %v: %s", err, help.String())
 	}
 	if err := run(context.Background(), []string{"msvm-x64", "--bundle", "/missing", "--qemu", "/qemu"}, &bytes.Buffer{}, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "bundle cannot be combined") {
@@ -147,7 +147,7 @@ func TestHelp(t *testing.T) {
 
 func TestMSVMCommandHelpAndRequiredOptions(t *testing.T) {
 	var help bytes.Buffer
-	if err := run(context.Background(), []string{"msvm", "--help"}, &bytes.Buffer{}, &help); err != nil {
+	if err := run(context.Background(), []string{"msvm", "--help"}, &help, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"firmware", "image", "expect-serial", "serial-send", "serial-send-after", "serial-send-delay", "verify-agent-goal-state", "verify-kvp-exchange", "verify-storage-io", "verify-shutdown", "verify-guest-network", "time-sync", "released-firmware-compat"} {
@@ -267,7 +267,7 @@ func TestNativeCLIRejectsUnsupportedProfilesAndMissingInputs(t *testing.T) {
 }
 func TestCLIHelpIncludesNativeScopeAndExecutableSelection(t *testing.T) {
 	var out bytes.Buffer
-	if err := run(context.Background(), []string{"check", "--help"}, &bytes.Buffer{}, &out); err != nil {
+	if err := run(context.Background(), []string{"check", "--help"}, &out, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
 	for _, flag := range []string{"verify-vmbus-heartbeat", "qemu-binary", "provider-hardware", "ebs-volume-id", "gce-disk-device-name", "gce-gvnic-coherent-dma", "ec2-ena-coherent-dma", "ec2-ebs-coherent-dma"} {

@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"net"
@@ -14,53 +13,55 @@ import (
 	"sync"
 	"time"
 
+	"pouf/internal/cliconfig"
 	"pouf/internal/provider/ec2"
 	"pouf/internal/provider/gce"
 )
 
-func metadataGCE(ctx context.Context, args []string, out, stderr io.Writer) error {
-	f := flags("metadata gce", stderr)
-	listen := f.String("listen", "127.0.0.1:8000", "literal loopback address for the standalone fixture")
-	var cfg gce.Config
-	f.StringVar(&cfg.InstanceID, "instance-id", "", "synthetic unsigned decimal instance ID")
-	f.StringVar(&cfg.ProjectID, "project-id", "pouf-local", "synthetic project ID")
-	f.StringVar(&cfg.ProjectNumber, "project-number", "100000000000", "synthetic numeric project ID")
-	f.StringVar(&cfg.Zone, "zone", "us-central1-a", "synthetic zone")
-	f.StringVar(&cfg.Name, "name", "pouf", "synthetic instance name")
-	f.StringVar(&cfg.Hostname, "hostname", "", "synthetic hostname; defaults to NAME.c.PROJECT.internal")
-	f.StringVar(&cfg.PrivateIP, "private-ip", "10.0.2.15", "synthetic guest IPv4 address")
-	f.StringVar(&cfg.SSHUser, "ssh-user", "", "guest account to prefix metadata SSH keys")
-	userData := f.String("user-data", "", "cloud-init user-data file")
-	key := f.String("ssh-key", "", "SSH public key file")
-	startupScript := f.String("startup-script", "", "inline GCE startup script file (at most 256 KiB)")
-	initial := f.String("gce-metadata", "", "initial GCE metadata JSON file")
-	controlPath := f.String("control-socket", "", "host-only control socket; defaults to a new private temporary directory")
-	if err := f.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
-		return err
+// metadataGCECmd is "pouf metadata gce".
+type metadataGCECmd struct {
+	cliconfig.Flags
+
+	Listen        string `name:"listen" default:"127.0.0.1:8000" help:"literal loopback address for the standalone fixture"`
+	InstanceID    string `name:"instance-id" help:"synthetic unsigned decimal instance ID"`
+	ProjectID     string `name:"project-id" default:"pouf-local" help:"synthetic project ID"`
+	ProjectNumber string `name:"project-number" default:"100000000000" help:"synthetic numeric project ID"`
+	Zone          string `name:"zone" default:"us-central1-a" help:"synthetic zone"`
+	Name          string `name:"name" default:"pouf" help:"synthetic instance name"`
+	Hostname      string `name:"hostname" help:"synthetic hostname; defaults to NAME.c.PROJECT.internal"`
+	PrivateIP     string `name:"private-ip" default:"10.0.2.15" help:"synthetic guest IPv4 address"`
+	SSHUser       string `name:"ssh-user" help:"guest account to prefix metadata SSH keys"`
+	UserData      string `name:"user-data" cfgpath:"path" help:"cloud-init user-data file"`
+	SSHKey        string `name:"ssh-key" cfgpath:"path" help:"SSH public key file"`
+	StartupScript string `name:"startup-script" cfgpath:"path" help:"inline GCE startup script file (at most 256 KiB)"`
+	GCEMetadata   string `name:"gce-metadata" cfgpath:"path" help:"initial GCE metadata JSON file"`
+	ControlSocket string `name:"control-socket" cfgpath:"path" help:"host-only control socket; defaults to a new private temporary directory"`
+}
+
+func (c *metadataGCECmd) Run(e *env) error {
+	ctx, out, stderr := e.ctx, e.out, e.stderr
+	cfg := gce.Config{
+		InstanceID: c.InstanceID, ProjectID: c.ProjectID, ProjectNumber: c.ProjectNumber, Zone: c.Zone,
+		Name: c.Name, Hostname: c.Hostname, PrivateIP: c.PrivateIP, SSHUser: c.SSHUser,
 	}
-	if f.NArg() != 0 {
-		return errors.New("unexpected metadata arguments")
-	}
+	userData, key, startupScript, initial, controlPath, listen := c.UserData, c.SSHKey, c.StartupScript, c.GCEMetadata, c.ControlSocket, c.Listen
 	var files ec2.Config
-	if err := loadMetadataFiles(&files, *userData, *key); err != nil {
+	if err := loadMetadataFiles(&files, userData, key); err != nil {
 		return err
 	}
 	cfg.UserData = files.UserData
 	if files.PublicKey != "" {
 		cfg.PublicKeys = []string{files.PublicKey}
 	}
-	if *initial != "" {
+	if initial != "" {
 		var err error
-		cfg.Initial, err = loadMetadataUpdate(*initial)
+		cfg.Initial, err = loadMetadataUpdate(initial)
 		if err != nil {
 			return err
 		}
 	}
-	if *startupScript != "" {
-		if err := loadStartupScript(&cfg, *startupScript); err != nil {
+	if startupScript != "" {
+		if err := loadStartupScript(&cfg, startupScript); err != nil {
 			return err
 		}
 	}
@@ -70,7 +71,7 @@ func metadataGCE(ctx context.Context, args []string, out, stderr io.Writer) erro
 		return err
 	}
 	defer handler.Close()
-	path := *controlPath
+	path := controlPath
 	if path == "" {
 		dir, err := os.MkdirTemp("/tmp", "pouf-metadata-")
 		if err != nil {
@@ -85,7 +86,7 @@ func metadataGCE(ctx context.Context, args []string, out, stderr io.Writer) erro
 	}
 	defer control.Close()
 	fmt.Fprintln(out, "Metadata control:", control.Path())
-	return serveMetadataFixture(ctx, *listen, "GCE", handler, out)
+	return serveMetadataFixture(ctx, listen, "GCE", handler, out)
 }
 
 func serveMetadataFixture(ctx context.Context, listen, name string, handler http.Handler, out io.Writer) error {
@@ -155,4 +156,10 @@ func loadStartupScript(cfg *gce.Config, path string) error {
 	cfg.Initial.InstanceAttributes["startup-script"] = &value
 	_, err = gce.StartupScript(*cfg)
 	return err
+}
+
+// metadataGCE parses and runs "pouf metadata gce" arguments.
+func metadataGCE(ctx context.Context, args []string, out, stderr io.Writer) error {
+	var c metadataGCECmd
+	return parseRun(&env{ctx: ctx, out: out, stderr: stderr}, &c, "pouf metadata gce", "", args)
 }

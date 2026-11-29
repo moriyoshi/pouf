@@ -68,6 +68,8 @@ type Config struct {
 	ObserveICMPEcho  func(ICMPEchoEvent)
 	// Capture records the guest's Ethernet frames; see AttachConfig.Capture.
 	Capture *PcapWriter
+	// Egress enables policy-controlled egress; nil denies it.
+	Egress *EgressConfig
 }
 
 type Snapshot struct {
@@ -113,6 +115,14 @@ type Snapshot struct {
 	CaptureBytes   uint64 `json:"capture_bytes,omitempty"`
 	CaptureDropped uint64 `json:"capture_dropped,omitempty"`
 	CaptureError   string `json:"capture_error,omitempty"`
+	// Egress* count relayed flows, denials and bytes; DNSForwarded counts
+	// queries answered by an upstream resolver. See "Egress" in docs/OVERLAY.md.
+	EgressTCPConnections uint64 `json:"egress_tcp_connections,omitempty"`
+	EgressUDPFlows       uint64 `json:"egress_udp_flows,omitempty"`
+	EgressDenied         uint64 `json:"egress_denied,omitempty"`
+	EgressBytesToHost    uint64 `json:"egress_bytes_to_host,omitempty"`
+	EgressBytesToGuest   uint64 `json:"egress_bytes_to_guest,omitempty"`
+	DNSForwarded         uint64 `json:"dns_forwarded,omitempty"`
 }
 
 // Network is the single-guest private network: a Fabric with one attachment at
@@ -155,6 +165,7 @@ func New(ctx context.Context, cfg Config) (*Network, error) {
 	f, err := newFabric(ctx, FabricConfig{
 		Provider: cfg.MetadataProvider, MTU: cfg.MTU,
 		Metadata: cfg.Metadata != nil, WireServer: cfg.WireServer != nil, HostPlugin: cfg.HostPlugin != nil,
+		Egress: cfg.Egress,
 	}, true)
 	if err != nil {
 		return nil, err
@@ -329,4 +340,13 @@ func writeAll(w io.Writer, p []byte) error {
 		p = p[n:]
 	}
 	return nil
+}
+
+// EgressTraceDropped counts egress trace records that were not written; see
+// Fabric.EgressTraceDropped.
+func (n *Network) EgressTraceDropped() uint64 {
+	if n.fabric == nil {
+		return 0
+	}
+	return n.fabric.EgressTraceDropped()
 }

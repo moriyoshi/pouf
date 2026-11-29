@@ -21,7 +21,8 @@ backup relocation may be needed before the partition can grow. The report's
 `guest_disk_size_bytes` records the capacity presented to the guest.
 Use `--allow-guest-reboot` if the guest's growth procedure reboots the VM.
 
-**Host and internet egress are denied.** EC2, GCE and Azure profiles supply synthetic
+**Host and internet egress are denied by default.** `--egress public` opts a run
+or overlay into relayed TCP/UDP egress; see [Egress](#egress). EC2, GCE and Azure profiles supply synthetic
 SMBIOS identity and can verify cloud-init completion over SSH. Experimental
 provider-specific paths include Nitro EBS and ENA, GCE gVNIC, and Azure VMBus
 storage and networking; their supported guests and limitations are described
@@ -1071,7 +1072,18 @@ drivers, or guest ISA. Override `--arch` for foreign images.
 
 ## Run or check an image
 
-Place flags before the image filename.
+Command lines are parsed with [kong](https://github.com/alecthomas/kong):
+- **Values:** both `--flag value` and `--flag=value` work.
+- **Booleans:** they accept `--flag`, `--flag=true` and `--flag=false`, for
+  example `--require-token=false`.
+- **Repeatable options** such as `--assert-command` and `--serial-send` take
+  each occurrence verbatim, commas included.
+- **Order:** options may appear before or after the image filename.
+- **Two dashes:** long options need them. The single-dash forms accepted by
+  the earlier parser, such as `-timeout 5m`, are no longer recognized; use
+  `--timeout 5m`.
+- **Help:** `-h`, `--help` and `pouf help COMMAND` print help to standard
+  output.
 
 ```sh
 bin/pouf run --arch amd64 --boot bios --timeout 3m disk.qcow2
@@ -1111,6 +1123,76 @@ to its serial console. Matching uses a rolling
 64 KiB window, including markers split across writes. QMP startup alone never
 counts as guest boot.
 
+## Configuration files and profiles
+
+Any command's options can also come from TOML, YAML or JSON files, and
+reusable option sets can be saved as profiles. The full reference is
+[docs/CONFIG.md](docs/CONFIG.md).
+
+```toml
+# ~/.config/pouf/config.toml
+[defaults]
+accel = "tcg"
+
+[check]
+timeout = "10m"
+
+[profiles.debian-ec2]
+extends = "ec2"            # a preset (ec2, gce, azure, generic) or another profile
+ssh-user = "debian"
+verify-provisioning = true
+assert-command = ["cloud-init status --wait"]
+
+[profiles.debian-ec2-nitro]
+extends = "debian-ec2"
+provider-hardware = true
+root-device = "nitro-ebs"
+```
+
+```sh
+bin/pouf check --profile debian-ec2 disk.qcow2
+bin/pouf config show --profile debian-ec2-nitro check   # effective options and their sources
+```
+
+- **Files.** pouf reads the user file `$XDG_CONFIG_HOME/pouf/config.{toml,yaml,yml,json}`
+  (default `~/.config/pouf/`) if it exists, then each `--config FILE` in
+  order, later files winning. No file is read from the current directory.
+  `--no-user-config` skips the user file.
+- **Keys.** Keys are long option names without the dashes. Repeatable options
+  such as `assert-command` are lists, and durations are strings such as
+  `"90s"`. Unknown keys and wrong types are errors that name the file and the
+  key.
+- **Precedence**, from lowest to highest:
+  1. built-in defaults;
+  2. `[defaults]`, ignored by commands that lack a key;
+  3. the command's own section, such as `[check]`, `[msvm-x64]` or
+     `[network.up]`;
+  4. the profile chain;
+  5. the command line.
+
+  A repeatable option is replaced as a whole by the highest source that
+  sets it, never merged. Validation runs on the merged result, so a
+  combination that is invalid on the command line is invalid from a file
+  too.
+- **Profiles.** `--profile NAME` selects a preset, which is one of today's
+  provider profiles, or a user profile. A user profile must `extends` a
+  preset, directly or through other profiles. An unknown name fails first,
+  with `unknown profile "NAME": not a preset (ec2, gce, azure, generic) or a
+  profile in the configuration files`, followed by the defined profiles.
+- **Relative paths** for path options in a file (`ssh-key`, `user-data`,
+  `output`, the firmware options and so on) are resolved against that file's
+  directory, and `~/` expands to your home directory. `qemu-binary` and
+  `msvm-x64 --qemu` count as paths only when they contain a `/`. Paths on the
+  command line stay relative to the current directory.
+- **Cluster specs** can be TOML or YAML too. Each instance can name a
+  `profile`, and its `args` apply on top of it.
+- **Reproducibility.** Each run's `report.json` has an `invocation` record:
+  - the files read, with their SHA-256;
+  - the profile chain;
+  - the options that differ from the defaults, with resolved paths.
+
+  Key and user-data file contents are never recorded.
+
 ## Guest networking
 
 The default `--network isolated` creates a separate userspace stack for each run:
@@ -1124,7 +1206,7 @@ The default `--network isolated` creates a separate userspace stack for each run
 | DNS | `10.0.2.2`; EC2 also serves `169.254.169.253`, GCE metadata uses `169.254.169.254`, Azure WireServer uses `168.63.129.16` |
 | Provider metadata | `169.254.169.254:80` |
 | Azure WireServer | `168.63.129.16:80`; DNS on TCP/UDP port 53 when configured |
-| Host/internet egress | Denied |
+| Host/internet egress | Denied by default; see [Egress](#egress) |
 | IPv6 | Not provided |
 
 DHCP supplies the address, subnet mask, gateway, DNS, MTU, and a metadata host
@@ -1136,10 +1218,10 @@ and, when enabled, `metadata.pouf.internal`. Selecting GCE metadata also
 enables `metadata.google.internal` and `metadata`, pointing to the private
 metadata address. Both UDP and TCP are supported. Unknown names in the local
 fixture domains receive a negative answer; other unknown names are refused.
-Queries never reach the host resolver.
+Unless egress is enabled, queries never reach the host resolver.
 
-There is no NAT or guest-to-host forwarding. Package downloads and external
-service calls are unavailable. The explicit SSH forward is the only host TCP
+Without egress there is no NAT or guest-to-host forwarding, and package
+downloads and external service calls are unavailable. The explicit SSH forward is the only host TCP
 listener, and is bound to IPv4 loopback. GCE metadata control uses a private
 Unix socket that the guest cannot reach.
 
@@ -1164,6 +1246,73 @@ only: the report adds a non-required `network-capture` check with the frame and
 byte counts and any frames dropped at the cap. It works with `--network
 isolated` and with overlays, and is rejected with `--network none`.
 
+## Egress
+
+By default a guest's network is hermetic: DHCP, local DNS and the metadata
+services only, with no route off the host. Egress is opt-in. It relays the
+guest's own TCP connections and UDP flows to real networks through host
+sockets, and it makes the run non-hermetic.
+
+```sh
+bin/pouf check --egress public --verify-provisioning --ssh-user debian \
+  --assert-command 'getent hosts deb.debian.org' disk.qcow2
+
+# Also allow one private range, and choose the upstream resolvers.
+bin/pouf check --egress public --egress-allow 192.168.10.0/24 \
+  --egress-dns 192.168.10.1 --expect-serial 'login:' disk.qcow2
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--egress denied\|public` | `denied` (the default) or `public`. Not available with `--network none`. |
+| `--egress-allow CIDR` | Repeatable. Also permits an IPv4 private range. Requires `--egress public`. |
+| `--egress-dns ADDR[:PORT]` | Repeatable. Upstream resolvers for names outside the local fixtures, port 53 by default. Requires `--egress public`. Without it, the host's `/etc/resolv.conf` nameservers are used. |
+
+What `public` allows:
+
+| Destination | With `--egress public` |
+| --- | --- |
+| Public IPv4 addresses | Allowed |
+| Private ranges (`10/8`, `172.16/12`, `192.168/16`), CGNAT `100.64/10`, `198.18/15`, `192.0.0/24` | Only inside an `--egress-allow` CIDR |
+| Loopback, `0/8`, link-local `169.254/16` (cloud metadata, including the host's own), the Azure WireServer `168.63.129.16`, multicast, reserved, broadcast | Never; an allow CIDR cannot override this |
+| Any address of a host interface | Never |
+| The guest network `10.0.2.0/24` | Never relayed; served locally |
+
+- **Protocols.** Only IPv4 TCP and UDP are relayed. ICMP to outside
+  addresses is not relayed, so `ping` to the internet fails even when TCP
+  works. A denied TCP connection is reset, and a denied UDP datagram is
+  dropped.
+- **Limits.** Each guest is limited to 256 concurrent TCP connections and
+  256 UDP flows. A UDP flow closes after 60 s idle.
+- **DNS.** Names outside the local fixtures are forwarded unchanged to the
+  upstream resolvers, retrying over TCP when a reply is truncated. The local
+  names (`*.pouf.internal`, the metadata names) keep their local answers. A
+  name that resolves to a denied address is still blocked when the guest
+  connects.
+- **Overlays.** Egress belongs to the overlay, so `--egress*` on a run that
+  joins `--network overlay:NAME` is an error. Set it with `pouf network up
+  --egress ...` or in the cluster spec instead.
+
+Each egress-enabled run writes `egress.jsonl` in its run directory. It holds
+one JSON line per flow and never any payload, and is capped at 8 MiB, after
+which records are counted as dropped. Each line records:
+- `time`, `instance`, `proto` and `dst`;
+- `verdict`: `allowed`, `denied`, or `error` for a failed dial;
+- `reason`;
+- the bytes each way and `duration_ms`.
+
+The report's `network.egress` field is the policy label, for example
+`public+allow:192.168.10.0/24`. The counters `egress_tcp_connections`,
+`egress_udp_flows`, `egress_denied`, `egress_bytes_to_host`,
+`egress_bytes_to_guest` and `dns_forwarded` sit alongside it. The
+`network-services` check states that egress was enabled and the run was not
+hermetic, and an informational `egress` check repeats the counts.
+
+**Security note.** With egress, a guest can reach the real internet, and any
+private range you allow, from the host's network position. Use it only for
+images you trust with that, and keep allow lists narrow. The `msvm` and
+`msvm-x64` runners do not support egress.
+
 ## Overlay networks (multiple VMs)
 
 An overlay is an emulated provider VPC on one host that several VMs join. Each
@@ -1180,7 +1329,7 @@ unchanged. The design is described in [docs/OVERLAY.md](docs/OVERLAY.md).
 | Instances per overlay | 1 to 64; a lease is never reused while the overlay lives |
 | DNS | Each instance is `NAME.pouf.internal`; `guest.pouf.internal` and `pouf.local` resolve to the asking instance |
 | Instance-to-instance traffic | Allowed |
-| Host/internet egress | Denied |
+| Host/internet egress | Denied unless the overlay enables it ([Egress](#egress)) |
 
 The overlay routes by IPv4 address and answers ARP itself, as provider VPCs do.
 Instances never see each other's ARP, DHCP or broadcast frames. The MAC an ARP
@@ -1235,9 +1384,11 @@ Spec fields:
 | `provider` | `ec2`, `gce`, `azure` or `none`. Every instance must use matching metadata. For `none`, pass `--metadata none` in its `args`. |
 | `mtu` | Optional overlay MTU, 68 to 9001. Every instance's network MTU must match it. |
 | `report_dir` | Output directory. It must not exist yet, or must be empty. |
-| `instances` | 1 to 64 entries, each with a unique `name` (lowercase DNS label, not `gateway`, `guest` or `metadata`) and the `args` of a `pouf check` command. |
+| `instances` | 1 to 64 entries, each with a unique `name` (lowercase DNS label, not `gateway`, `guest` or `metadata`), an optional `profile` (see [Configuration files and profiles](#configuration-files-and-profiles)) and the `args` of a `pouf check` command. |
+| `egress`, `egress_allow`, `egress_dns` | Optional overlay egress: `denied` (default) or `public`, plus allow CIDRs and upstream resolvers. Instances may not set `--egress*`. |
 
-Unknown spec fields are rejected. The cluster supplies `--network`,
+A spec can be JSON, TOML or YAML, chosen by its extension. Unknown spec
+fields are rejected. The cluster supplies `--network`,
 `--instance-name` and `--output` itself and rejects instances that try to
 override them.
 
@@ -1249,8 +1400,11 @@ shown with a `[NAME]` prefix. When all instances have finished,
 
 - `NAME/run-*/`: each instance's normal run directory and `report.json`;
 - `NAME.json`: the report as `pouf check` would print it;
-- `overlay.json`: the overlay snapshot (leases and per-port counters) and each
-  instance's lease, status, run directory and error.
+- `overlay.json`: the overlay snapshot and each instance's lease, status, run
+  directory and error. The snapshot covers leases, per-port counters, and
+  the egress label and `egress_trace_dropped` under `fabric`.
+- `egress.jsonl`: when the spec enables egress, one trace shared by all
+  instances, with an `instance` field per record.
 
 A summary table is printed. The command exits nonzero unless every instance
 passed.
@@ -1272,7 +1426,10 @@ bin/pouf network ls          # live overlays and their attached instances
 bin/pouf network down lab    # stop the overlay
 ```
 
-`network up` takes `--name`, `--provider` and an optional `--mtu`. It refuses to
+`network up` takes `--name`, `--provider` and an optional `--mtu`. It also takes
+`--egress public`, `--egress-allow`, `--egress-dns` and `--egress-trace FILE`.
+The egress trace defaults to `egress.jsonl` in the overlay's runtime directory.
+`pouf network ls` shows each overlay's egress label. It refuses to
 start if a live overlay already has that name. Its control socket is
 `$XDG_RUNTIME_DIR/pouf/networks/NAME/control.sock`, or
 `/tmp/pouf-UID/networks/NAME/` when `XDG_RUNTIME_DIR` is unset. Those
@@ -1289,7 +1446,8 @@ fail with a network error.
 
 - One host only.
 - One provider per overlay.
-- No egress, security groups or route tables.
+- No security groups or route tables. Egress is set per overlay, not per
+  instance.
 - `--network-device ena-vfio`, `gvnic-vfio` and the Azure ARM64 TCG plugin are
   rejected on overlays, because they still present the single-VM MAC.
 - `pouf msvm` and `pouf msvm-x64` cannot join overlays.
@@ -1955,6 +2113,8 @@ parent supplied with `--output DIR`:
   The report adds a non-required `guest-diagnostics` check. Diagnostics never
   change the verdict.
 - `network.pcap`: the guest port's Ethernet frames, with `--capture-network`.
+- `egress.jsonl`: the per-flow egress trace, with `--egress public`; see
+  [Egress](#egress).
 - `report.json`: validation scope, required checks, coverage gaps, machine
   identity, SSH host-key fingerprint, launch arguments, QEMU version, input
   digest, firmware input digests (`firmware_inputs`), and network

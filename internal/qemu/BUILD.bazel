@@ -37,6 +37,7 @@ go_test(
         "azure_arm64_tcg_test.go",
         "azure_arm64_efi_test.go",
         "capture_test.go",
+        "egress_test.go",
         "config_test.go",
         "guest_diagnostics_test.go",
         "overlay_test.go",

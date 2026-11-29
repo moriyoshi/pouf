@@ -95,6 +95,7 @@ type Status struct {
 	MTU      uint16                 `json:"mtu"`
 	PID      int                    `json:"pid"`
 	Socket   string                 `json:"socket"`
+	Egress   string                 `json:"egress"` // "denied" or the egress label
 	Fabric   network.FabricSnapshot `json:"fabric"`
 }
 

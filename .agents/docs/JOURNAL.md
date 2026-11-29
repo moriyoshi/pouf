@@ -974,3 +974,83 @@ The same four assertions passed for both guests:
 Here `b` held slot 1 (`10.0.2.16`, `:57`). The per-MAC fix was therefore
 exercised on the other instance than in the ARM64 run. The scope limits are
 the same as for the ARM64 run.
+
+## 2026-11-29 — egress, configuration files and kong CLI
+
+### Kong CLI
+
+`pouf` and `pouf-msvm` parse command lines with
+github.com/alecthomas/kong v1.17.0 (MIT). Supporting code is in
+`internal/clikit`.
+
+- **Flags preserved.** Every flag name and default was kept. This was
+  checked against `-h` output captured from the pre-port binary in
+  `.agents-workspace/tmp/kong-baseline.txt`.
+- **No hidden exits.** Kong's exit hook is replaced, so it never calls
+  `os.Exit`, and exit codes are unchanged.
+- **Values taken whole.** Repeatable flags use a custom mapper (`clikit.List`)
+  that keeps each value verbatim: commas are kept, and leading hyphens are
+  allowed.
+- **Intentional changes:**
+  - single-dash long flags such as `-timeout` are no longer accepted;
+  - help goes to stdout;
+  - options may follow the image;
+  - error wording is kong's.
+
+### Configuration files and profiles
+
+The implementation is in `internal/cliconfig`, and docs/CONFIG.md is the
+reference.
+
+- **Formats:** TOML via BurntSushi/toml v1.6.0 (MIT), YAML via
+  go.yaml.in/yaml/v3 (MIT/Apache-2.0), and JSON.
+- **Precedence:** a kong pre-pass selects the command, `--config` and
+  `--profile`, then a `kong.Resolver` supplies values at the lower levels.
+  Command-line values therefore always win, and lists are replaced, not
+  merged.
+- **Fixes made after review:**
+  - **Unknown profile names** fail first, with a message listing the
+    defined profiles. The first version reported them late, and with the
+    preset-only message.
+  - **Relative path options** in a file resolve against that file's
+    directory, with `~/` expanded. They had been resolved against the
+    current directory. `qemu-binary` and `msvm-x64 --qemu` count as paths
+    only when they contain a `/`.
+- **Smoke test:** a TOML user file with a two-level profile chain resolved as
+  documented in `pouf config show`, and the README's example config
+  resolved verbatim.
+
+### Egress
+
+The engine is in `internal/network/egress*.go`.
+
+- **Enabling it:** promiscuous services NIC plus TCP and UDP forwarders, only
+  when egress is enabled. Bound service listeners keep priority.
+- **TCP:** the guest handshake completes only after the host dial succeeds,
+  so a refusal reaches the guest as a reset.
+- **Policy:** public only, plus allow CIDRs. An always-deny set covers
+  loopback, `0/8`, link-local and metadata, `168.63.129.16`, multicast,
+  reserved, the overlay subnet and the host's interface addresses.
+- **ICMP** is dropped at the router, because a promiscuous gVisor stack would
+  answer echo requests for any address and fake reachability.
+- **DNS:** non-fixture names are forwarded as raw bytes to upstreams from
+  resolv.conf, or to `--egress-dns`, with fallback to TCP on truncation.
+- **Wiring:**
+  - `--egress`, `--egress-allow` and `--egress-dns` for run and check;
+  - rejected on overlay runs, because egress belongs to the overlay;
+  - cluster spec fields `egress`, `egress_allow` and `egress_dns`;
+  - `pouf network up --egress* --egress-trace`.
+- **Evidence:** `egress.jsonl`, per-attachment counters, and the
+  `network-services` and `egress` checks state that the run was not
+  hermetic.
+
+### Verification
+
+- **Go:** `go vet ./...` and `go test ./...` pass.
+- **Bazel:** `bazel test` passes for pouf_test, qemu_test, overlay_test,
+  cliconfig_test and msvmcli_test.
+- **Not run:**
+  - no guest has used egress;
+  - no test touched the real internet or DNS. The relays were tested only
+    against injected 127.0.0.1 servers.
+  - TODO `egress-guest-evidence` tracks this.

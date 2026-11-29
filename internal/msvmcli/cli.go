@@ -5,9 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"io"
 	"time"
+
+	"github.com/alecthomas/kong"
+
+	"pouf/internal/cliconfig"
+	"pouf/internal/clikit"
 )
 
 type options struct {
@@ -24,16 +28,43 @@ type options struct {
 	timeSync                                    bool
 	releasedFirmwareCompat                      bool
 	serialConsole                               bool
-	commands                                    stringList
+	commands                                    []string
 	memory, cpus, resourceDiskMiB, diskSizeMiB  int
 	timeout                                     time.Duration
 	serialSendDelay                             time.Duration
 }
 
-type stringList []string
+// Command is the kong grammar of the MSVM serial-check command. It is shared
+// by "pouf msvm" and the standalone pouf-msvm binary.
+type Command struct {
+	cliconfig.Flags
 
-func (s *stringList) String() string     { return "" }
-func (s *stringList) Set(v string) error { *s = append(*s, v); return nil }
+	Image                  string        `name:"image" cfgpath:"path" help:"source disk image"`
+	Firmware               string        `name:"firmware" cfgpath:"path" help:"ARM64 MSVM firmware with standard SMCCC conduit, or the pinned release with compatibility enabled"`
+	ReleasedFirmwareCompat bool          `name:"released-firmware-compat" help:"use the digest-pinned released ARM64 MSVM firmware through legacy-control compatibility"`
+	ExpectSerial           string        `name:"expect-serial" help:"literal serial marker to wait for"`
+	FirmwareSerialConsole  bool          `name:"firmware-serial-console" help:"redirect firmware console to COM1 and publish ACPI SPCR"`
+	SerialSendAfter        string        `name:"serial-send-after" help:"literal serial prompt before sending input"`
+	SerialSend             string        `name:"serial-send" help:"literal bytes to send once after the serial prompt"`
+	SerialSendDelay        time.Duration `name:"serial-send-delay" help:"delay after prompt before sending serial input (up to 1m)"`
+	TempRoot               string        `name:"temp-root" cfgpath:"path" help:"directory for private temporary files"`
+	UserData               string        `name:"user-data" cfgpath:"path" help:"optional Azure cloud-init user-data file"`
+	SSHUser                string        `name:"ssh-user" default:"pouf" help:"guest admin user for provisioning verification"`
+	VerifyProvisioning     bool          `name:"verify-provisioning" help:"verify Azure cloud-init and identity over authenticated SSH"`
+	VerifyNetworkReopen    bool          `name:"verify-network-reopen" help:"cycle the Azure synthetic interface and verify fresh SSH and metadata"`
+	VerifyGuestNetwork     bool          `name:"verify-guest-network" help:"after the serial marker, require an ICMP echo reply from the isolated guest"`
+	VerifyAgentGoalState   bool          `name:"verify-agent-goal-state" help:"verify the Azure Linux Agent's legacy goal-state fallback"`
+	VerifyKVPExchange      bool          `name:"verify-kvp-exchange" help:"verify Azure KVP set and delete with guest readback"`
+	TimeSync               bool          `name:"time-sync" help:"offer the experimental Hyper-V time synchronization service"`
+	VerifyStorageIO        bool          `name:"verify-storage-io" help:"verify direct root-filesystem write, flush and readback"`
+	VerifyShutdown         bool          `name:"verify-shutdown" help:"request VMBus guest shutdown after provisioning and require guest power-off"`
+	AssertCommand          clikit.List   `name:"assert-command" placeholder:"VALUE" help:"guest command to verify after provisioning; repeatable"`
+	CPUs                   int           `name:"cpus" default:"1" help:"guest virtual CPUs (1-8; scheduled serially)"`
+	MemoryMiB              int           `name:"memory-mib" default:"768" help:"guest memory in MiB (128-3072)"`
+	DiskSizeMiB            int           `name:"disk-size-mib" help:"grow the disposable OS disk to this size in MiB"`
+	ResourceDiskMiB        int           `name:"resource-disk-mib" help:"optional empty, disposable Azure resource disk in MiB (0-1048576)"`
+	Timeout                time.Duration `name:"timeout" default:"5m" help:"overall boot deadline"`
+}
 
 // Run parses and executes the experimental MSVM serial-check command.
 // Serial is written to stderr and a JSON result to stdout.
@@ -41,41 +72,36 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if ctx == nil || stdout == nil || stderr == nil {
 		return errors.New("MSVM command requires context and output writers")
 	}
-	fs := flag.NewFlagSet("pouf msvm", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	var opts options
-	fs.StringVar(&opts.image, "image", "", "source disk image")
-	fs.StringVar(&opts.firmware, "firmware", "", "ARM64 MSVM firmware with standard SMCCC conduit, or the pinned release with compatibility enabled")
-	fs.BoolVar(&opts.releasedFirmwareCompat, "released-firmware-compat", false, "use the digest-pinned released ARM64 MSVM firmware through legacy-control compatibility")
-	fs.StringVar(&opts.marker, "expect-serial", "", "literal serial marker to wait for")
-	fs.BoolVar(&opts.serialConsole, "firmware-serial-console", false, "redirect firmware console to COM1 and publish ACPI SPCR")
-	fs.StringVar(&opts.serialSendAfter, "serial-send-after", "", "literal serial prompt before sending input")
-	fs.StringVar(&opts.serialSend, "serial-send", "", "literal bytes to send once after the serial prompt")
-	fs.DurationVar(&opts.serialSendDelay, "serial-send-delay", 0, "delay after prompt before sending serial input (up to 1m)")
-	fs.StringVar(&opts.tempRoot, "temp-root", "", "directory for private temporary files")
-	fs.StringVar(&opts.userData, "user-data", "", "optional Azure cloud-init user-data file")
-	fs.StringVar(&opts.sshUser, "ssh-user", "pouf", "guest admin user for provisioning verification")
-	fs.BoolVar(&opts.verifyProvisioning, "verify-provisioning", false, "verify Azure cloud-init and identity over authenticated SSH")
-	fs.BoolVar(&opts.verifyNetworkReopen, "verify-network-reopen", false, "cycle the Azure synthetic interface and verify fresh SSH and metadata")
-	fs.BoolVar(&opts.verifyGuestNetwork, "verify-guest-network", false, "after the serial marker, require an ICMP echo reply from the isolated guest")
-	fs.BoolVar(&opts.verifyAgentGoalState, "verify-agent-goal-state", false, "verify the Azure Linux Agent's legacy goal-state fallback")
-	fs.BoolVar(&opts.verifyKVPExchange, "verify-kvp-exchange", false, "verify Azure KVP set and delete with guest readback")
-	fs.BoolVar(&opts.timeSync, "time-sync", false, "offer the experimental Hyper-V time synchronization service")
-	fs.BoolVar(&opts.verifyStorageIO, "verify-storage-io", false, "verify direct root-filesystem write, flush and readback")
-	fs.BoolVar(&opts.verifyShutdown, "verify-shutdown", false, "request VMBus guest shutdown after provisioning and require guest power-off")
-	fs.Var(&opts.commands, "assert-command", "guest command to verify after provisioning; repeatable")
-	fs.IntVar(&opts.cpus, "cpus", 1, "guest virtual CPUs (1-8; scheduled serially)")
-	fs.IntVar(&opts.memory, "memory-mib", 768, "guest memory in MiB (128-3072)")
-	fs.IntVar(&opts.diskSizeMiB, "disk-size-mib", 0, "grow the disposable OS disk to this size in MiB")
-	fs.IntVar(&opts.resourceDiskMiB, "resource-disk-mib", 0, "optional empty, disposable Azure resource disk in MiB (0-1048576)")
-	fs.DurationVar(&opts.timeout, "timeout", 5*time.Minute, "overall boot deadline")
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
+	var cmd Command
+	// The section of pouf-msvm in configuration files is "msvm". The schema is
+	// partial: sections of other pouf commands are accepted but not checked.
+	parser := &cliconfig.Parser{Prefix: "msvm"}
+	kctx, _, err := parser.Parse(&cmd, stdout, stderr, args, kong.Name("pouf msvm"), kong.Description("Experimental Azure ARM64 serial boot and provisioning check."))
+	if err != nil {
 		return err
 	}
-	if fs.NArg() != 0 || opts.image == "" || opts.firmware == "" || opts.marker == "" && !opts.verifyProvisioning || opts.timeout <= 0 {
+	if kctx == nil {
+		return nil // help was printed
+	}
+	return cmd.Execute(ctx, stdout, stderr)
+}
+
+// Execute validates the parsed command and runs it. Serial is written to
+// stderr and a JSON result to stdout.
+func (c *Command) Execute(ctx context.Context, stdout, stderr io.Writer) error {
+	if ctx == nil || stdout == nil || stderr == nil {
+		return errors.New("MSVM command requires context and output writers")
+	}
+	opts := options{
+		image: c.Image, firmware: c.Firmware, marker: c.ExpectSerial, tempRoot: c.TempRoot, userData: c.UserData,
+		serialSendAfter: c.SerialSendAfter, serialSend: c.SerialSend, sshUser: c.SSHUser,
+		verifyProvisioning: c.VerifyProvisioning, verifyNetworkReopen: c.VerifyNetworkReopen, verifyGuestNetwork: c.VerifyGuestNetwork,
+		verifyAgentGoalState: c.VerifyAgentGoalState, verifyKVPExchange: c.VerifyKVPExchange, verifyStorageIO: c.VerifyStorageIO,
+		verifyShutdown: c.VerifyShutdown, timeSync: c.TimeSync, releasedFirmwareCompat: c.ReleasedFirmwareCompat, serialConsole: c.FirmwareSerialConsole,
+		commands: c.AssertCommand, memory: c.MemoryMiB, cpus: c.CPUs, resourceDiskMiB: c.ResourceDiskMiB, diskSizeMiB: c.DiskSizeMiB,
+		timeout: c.Timeout, serialSendDelay: c.SerialSendDelay,
+	}
+	if opts.image == "" || opts.firmware == "" || opts.marker == "" && !opts.verifyProvisioning || opts.timeout <= 0 {
 		return errors.New("image, firmware, a serial marker or provisioning verification, and a positive timeout are required")
 	}
 	if len(opts.commands) > 0 && !opts.verifyProvisioning {

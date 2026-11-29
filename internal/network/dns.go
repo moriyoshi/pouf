@@ -115,6 +115,10 @@ func (f *Fabric) serveDNSUDP(conn *gonet.UDPConn) {
 			att.unroutable.Add(1)
 			continue
 		}
+		if f.egress.wantsForward(answer) {
+			f.egress.forwardUDP(att, conn, peer, append([]byte(nil), buf[:size]...))
+			continue
+		}
 		if _, err := conn.WriteTo(answer, peer); err != nil && f.ctx.Err() == nil {
 			f.fail(err)
 		}
@@ -160,6 +164,11 @@ func (f *Fabric) dnsTCPConn(conn net.Conn) {
 		answer := dnsReplyFor(query, f.cfg.Metadata, f.cfg.Provider, att.ip, f.lookupName)
 		if answer == nil {
 			return
+		}
+		if f.egress.wantsForward(answer) {
+			if answer = f.egress.resolve(att, query, true); answer == nil {
+				return
+			}
 		}
 		binary.BigEndian.PutUint16(size[:], uint16(len(answer)))
 		if err := writeAll(conn, size[:]); err != nil {

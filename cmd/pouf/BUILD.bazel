@@ -7,6 +7,8 @@ go_library(
     srcs = glob(["*.go"], exclude = ["*_test.go"]),
     importpath = "pouf/cmd/pouf",
     deps = [
+        "//internal/cliconfig",
+        "//internal/clikit",
         "//internal/image",
         "//internal/msvmcli",
         "//internal/msvmx64",
@@ -17,6 +19,9 @@ go_library(
         "//internal/provider/gce",
         "//internal/qemu",
         "//internal/report",
+        "@com_github_alecthomas_kong//:kong",
+        "@com_github_burntsushi_toml//:toml",
+        "@in_yaml_go_yaml_v3//:yaml",
     ],
 )
 
@@ -31,6 +36,7 @@ go_test(
     data = ["//internal/msvmx64:testdata/efi_pci_nvme_probe.bin"],
     embed = [":pouf_lib"],
     deps = [
+        "//internal/cliconfig",
         "//internal/network",
         "//internal/overlay",
         "//internal/provider/gce",

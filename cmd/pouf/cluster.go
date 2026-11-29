@@ -5,14 +5,19 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"text/tabwriter"
+	"time"
 
+	"github.com/BurntSushi/toml"
+	"go.yaml.in/yaml/v3"
+
+	"pouf/internal/cliconfig"
 	"pouf/internal/network"
 	"pouf/internal/qemu"
 	"pouf/internal/report"
@@ -20,18 +25,54 @@ import (
 
 const maxClusterInstances = 64
 
-// clusterSpec is the decoded SPEC.json of `pouf cluster`.
+// clusterSpec is the decoded SPEC of `pouf cluster`.
 type clusterSpec struct {
-	Overlay   string            `json:"overlay"`
-	Provider  string            `json:"provider"`
-	MTU       uint16            `json:"mtu"`
-	ReportDir string            `json:"report_dir"`
-	Instances []clusterInstance `json:"instances"`
+	Overlay   string `json:"overlay"`
+	Provider  string `json:"provider"`
+	MTU       uint16 `json:"mtu"`
+	ReportDir string `json:"report_dir"`
+	// Egress is "denied" (default) or "public"; EgressAllow and EgressDNS
+	// refine "public". Egress belongs to the overlay, not to an instance.
+	Egress      string            `json:"egress"`
+	EgressAllow []string          `json:"egress_allow"`
+	EgressDNS   []string          `json:"egress_dns"`
+	Instances   []clusterInstance `json:"instances"`
 }
 
 type clusterInstance struct {
-	Name string   `json:"name"`
-	Args []string `json:"args"`
+	Name string `json:"name"`
+	// Profile is a preset or user profile; Args apply on top of it.
+	Profile string   `json:"profile"`
+	Args    []string `json:"args"`
+}
+
+// parseClusterSpecFile decodes a spec in the format chosen by the extension
+// of path: .json, .toml, .yaml or .yml. All three get the strictness of
+// parseClusterSpec.
+func parseClusterSpecFile(path string, data []byte) (*clusterSpec, error) {
+	var generic any
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".json":
+		return parseClusterSpec(data)
+	case ".toml":
+		if _, err := toml.NewDecoder(bytes.NewReader(data)).Decode(&generic); err != nil {
+			return nil, fmt.Errorf("cluster spec: %w", err)
+		}
+	case ".yaml", ".yml":
+		if err := yaml.Unmarshal(data, &generic); err != nil {
+			return nil, fmt.Errorf("cluster spec: %w", err)
+		}
+	default:
+		return nil, fmt.Errorf("cluster spec: unsupported extension %q; use .json, .toml, .yaml or .yml", filepath.Ext(path))
+	}
+	if generic == nil {
+		generic = map[string]any{}
+	}
+	data, err := json.Marshal(generic)
+	if err != nil {
+		return nil, fmt.Errorf("cluster spec: %w", err)
+	}
+	return parseClusterSpec(data)
 }
 
 // parseClusterSpec decodes and validates a spec. It does not touch the
@@ -59,6 +100,9 @@ func parseClusterSpec(data []byte) (*clusterSpec, error) {
 	}
 	if spec.MTU != 0 && (spec.MTU < 68 || spec.MTU > network.MaxMTU) {
 		return nil, fmt.Errorf("cluster spec: mtu must be between 68 and %d", network.MaxMTU)
+	}
+	if _, err := egressOptions(spec.Egress, spec.EgressAllow, spec.EgressDNS); err != nil {
+		return nil, fmt.Errorf("cluster spec: %w", err)
 	}
 	if n := len(spec.Instances); n < 1 || n > maxClusterInstances {
 		return nil, fmt.Errorf("cluster spec: %d instances; need 1 to %d", n, maxClusterInstances)
@@ -91,11 +135,20 @@ func parseClusterSpec(data []byte) (*clusterSpec, error) {
 // prepareInstances parses every instance's arguments as `pouf check` and
 // verifies that the user did not override what the cluster owns.
 func prepareInstances(spec *clusterSpec, stderr io.Writer) ([]*vmInvocation, error) {
+	return prepareInstancesConfig(spec, stderr, cliconfig.Inputs{})
+}
+
+// prepareInstancesConfig is prepareInstances with the cluster's own
+// configuration files, which apply to every instance. An instance's profile
+// applies below its args.
+func prepareInstancesConfig(spec *clusterSpec, stderr io.Writer, base cliconfig.Inputs) ([]*vmInvocation, error) {
 	invs := make([]*vmInvocation, len(spec.Instances))
 	for i, in := range spec.Instances {
 		output := filepath.Join(spec.ReportDir, in.Name)
 		args := append([]string{"--network", "overlay:" + spec.Overlay, "--instance-name", in.Name, "--output", output}, in.Args...)
-		inv, err := parseVMArgs("check", args, stderr)
+		inputs := base
+		inputs.Profile = in.Profile
+		inv, err := parseVMArgsConfig("check", args, stderr, inputs)
 		if err != nil {
 			return nil, fmt.Errorf("instance %q: %w", in.Name, err)
 		}
@@ -118,6 +171,27 @@ func prepareInstances(spec *clusterSpec, stderr io.Writer) ([]*vmInvocation, err
 		invs[i] = inv
 	}
 	return invs, nil
+}
+
+// clusterFabricConfig builds the fabric configuration of a spec. With egress
+// public it creates <report_dir>/egress.jsonl, shared by all instances; the
+// caller closes the returned file once the fabric is closed.
+func clusterFabricConfig(spec *clusterSpec, provider string) (network.FabricConfig, *os.File, error) {
+	cfg := network.FabricConfig{
+		Name: spec.Overlay, Provider: provider, MTU: spec.MTU,
+		Metadata: spec.Provider != "none", WireServer: spec.Provider == "azure", HostPlugin: spec.Provider == "azure",
+	}
+	egress, err := egressOptions(spec.Egress, spec.EgressAllow, spec.EgressDNS)
+	if err != nil || egress == nil {
+		return cfg, nil, err
+	}
+	f, err := os.OpenFile(filepath.Join(spec.ReportDir, "egress.jsonl"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return cfg, nil, fmt.Errorf("create egress trace: %w", err)
+	}
+	egress.Trace = f
+	cfg.Egress = egress
+	return cfg, f, nil
 }
 
 // instanceResult is what one instance's run produced.
@@ -218,30 +292,34 @@ func (p *prefixWriter) flush() {
 
 // cluster runs every instance of a spec on one in-process overlay; see
 // docs/OVERLAY.md "Multi-VM runs".
-func cluster(ctx context.Context, args []string, out, stderr io.Writer) error {
-	f := flags("cluster", stderr)
-	timeout := f.Duration("timeout", 0, "deadline for the whole cluster (0 means none); each instance also has its own --timeout")
-	if err := f.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
-		return err
-	}
-	if f.NArg() != 1 {
-		return errors.New("usage: pouf cluster [--timeout D] SPEC.json")
+type clusterCmd struct {
+	cliconfig.Flags
+
+	Timeout time.Duration `name:"timeout" help:"deadline for the whole cluster (0 means none); each instance also has its own --timeout"`
+	Args    []string      `arg:"" optional:"" name:"spec" sep:"none" help:"cluster spec file (.toml, .yaml, .yml or .json)"`
+}
+
+func (c *clusterCmd) Run(e *env) error {
+	return cluster(e.ctx, c, e.out, e.stderr)
+}
+
+func cluster(ctx context.Context, f *clusterCmd, out, stderr io.Writer) error {
+	timeout := &f.Timeout
+	if len(f.Args) != 1 {
+		return errors.New("usage: pouf cluster [--timeout D] SPEC")
 	}
 	if *timeout < 0 {
 		return errors.New("timeout must not be negative")
 	}
-	data, err := os.ReadFile(f.Arg(0))
+	data, err := os.ReadFile(f.Args[0])
 	if err != nil {
 		return err
 	}
-	spec, err := parseClusterSpec(data)
+	spec, err := parseClusterSpecFile(f.Args[0], data)
 	if err != nil {
 		return err
 	}
-	invs, err := prepareInstances(spec, stderr)
+	invs, err := prepareInstancesConfig(spec, stderr, cliconfig.Inputs{Files: f.Config, NoUserConfig: f.NoUserConfig})
 	if err != nil {
 		return err
 	}
@@ -257,10 +335,15 @@ func cluster(ctx context.Context, args []string, out, stderr io.Writer) error {
 	if provider == "none" {
 		provider = ""
 	}
-	fabric, err := network.NewFabric(ctx, network.FabricConfig{
-		Name: spec.Overlay, Provider: provider, MTU: spec.MTU,
-		Metadata: spec.Provider != "none", WireServer: spec.Provider == "azure", HostPlugin: spec.Provider == "azure",
-	})
+	fabricCfg, traceFile, err := clusterFabricConfig(spec, provider)
+	if err != nil {
+		return err
+	}
+	if traceFile != nil {
+		// Closed after the fabric (deferred first, so it runs last).
+		defer traceFile.Close()
+	}
+	fabric, err := network.NewFabric(ctx, fabricCfg)
 	if err != nil {
 		return err
 	}
