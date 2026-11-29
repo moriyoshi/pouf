@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	starlarkjson "go.starlark.net/lib/json"
 	"go.starlark.net/starlark"
 	"go.starlark.net/syntax"
 
@@ -167,7 +168,7 @@ func predeclaredNames() map[string]bool {
 	names := []string{
 		"HOST_ARCH", "log", "sleep", "skip", "require_env", "getenv", "host_ipv4", "temp_dir", "read_file",
 		"fail", "assert_eq", "assert_true", "assert_contains",
-		"overlay", "vm", "start", "stop",
+		"overlay", "vm", "start", "stop", "json",
 	}
 	m := make(map[string]bool, len(names))
 	for _, n := range names {
@@ -188,6 +189,7 @@ func (h *Harness) predeclared() starlark.StringDict {
 	b := func(name string, fn builtinFn) starlark.Value { return builtin(name, fn) }
 	return starlark.StringDict{
 		"HOST_ARCH":       starlark.String(runtime.GOARCH),
+		"json":            starlarkjson.Module, // json.encode, json.decode, json.indent
 		"log":             b("log", h.bLog),
 		"sleep":           b("sleep", h.bSleep),
 		"skip":            b("skip", h.bSkip),

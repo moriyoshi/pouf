@@ -67,6 +67,7 @@ Scenarios are Starlark with top-level `for`/`if` and reassignment of globals ena
 | `skip(reason)` | Ends the scenario as skipped. |
 | `log(msg)` | Writes `msg` to the scenario log. |
 | `host_ipv4()` | The first non-loopback, non-link-local IPv4 address of the host, or `""`. |
+| `json.decode(s)`, `json.encode(v)`, `json.indent(s)` | The go.starlark.net `json` module, for example to read `egress.jsonl` lines from `read_file`. |
 | `temp_dir()` | A new directory under the scenario artifact directory (`tmp/NNN`). |
 | `read_file(path, default)` | The file's text. If the file does not exist: `default` when given (any value, including `None`), otherwise an error. |
 | `sleep(seconds)` | Sleeps; returns early with an error when the run is cancelled. |

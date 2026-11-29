@@ -2215,7 +2215,8 @@ POUF_CLOUD_INIT_IMAGE=/path/to/genericcloud.qcow2 POUF_CLOUD_INIT_USER=debian \
   They run only with `--allow-internet`, which preflight checks and the
   harness enforces at run time.
 
-`smoke.star` has passed with Debian 12 ARM64 under TCG. Builtins, the VM
+The scenarios in `e2e/scenarios/` have passed with Debian 12 ARM64 and
+x86-64 guests under TCG (see [Tests](#tests)). Builtins, the VM
 lifecycle, preflight capabilities and how to add a builtin are in
 [docs/E2E.md](docs/E2E.md).
 
@@ -2239,50 +2240,37 @@ Overlay unit tests drive synthetic guests without QEMU. They cover:
 - the `pouf network` daemon: lifecycle, joining, frame and metadata relay,
   SSH, and detach on exit.
 
-The two-guest guest test boots two copies of one cloud-init image on one EC2
-overlay. Each guest must read its own IMDSv2 instance ID, then resolve,
-connect to (TCP port 22) and ping its peer by name:
+Overlay and egress guest coverage lives in Starlark scenarios (see
+[End-to-end scenarios](#end-to-end-scenarios)):
+
+| Scenario | Checks from inside the guests |
+| --- | --- |
+| `smoke.star` | One guest is provisioned, reports the expected architecture, and cloud-init is done. |
+| `overlay-two-guests.star` | Two guests on one EC2 overlay each read their own IMDSv2 instance ID (matching cloud-init's cache, distinct between them), then resolve, connect to (TCP port 22) and ping the peer by name. |
+| `egress.star` | With `--egress public`:<ul><li>`deb.debian.org` resolves through DNS forwarding, and an HTTP fetch returns 200;</li><li>link-local `169.254.170.2`, the Azure WireServer, a private address and one of the host's addresses are each refused within 5 s;</li><li>`ping` to an outside address fails;</li><li>`egress.jsonl` records the fetch and each denial's reason.</li></ul> |
+| `overlay-egress.star` | Two guests on an egress-enabled overlay each fetch, reach the peer and see denials refused. The shared trace attributes every flow to its instance. |
 
 ```sh
-POUF_INTEGRATION=1 \
-POUF_CLOUD_INIT_IMAGE=/path/to/genericcloud.qcow2 \
-POUF_CLOUD_INIT_USER=debian \
-go test -v -timeout 15m ./internal/qemu -run TestOverlayTwoGuestsIntegration
+POUF_CLOUD_INIT_IMAGE=/path/to/genericcloud.qcow2 POUF_CLOUD_INIT_USER=debian \
+  pouf-e2e --allow-internet e2e/scenarios/*.star
 ```
 
-It uses TCG and the host's ISA by default. Set `POUF_BOOT_ARCH=amd64` or
-`arm64` for a foreign guest ISA, which allows 30 minutes. Set
-`POUF_OVERLAY_QEMU` to choose the emulator, for example
-`bazel-bin/contrib/qemu/qemu_nitro_tcg/bin/qemu-system-x86_64`. It has passed
-with Debian 12 on both ARM64 and x86-64 guests under TCG on an ARM64 host. Its
-runs enable `--capture-network`, and its user data prints the guest's network
-state to the serial console.
+- **Architecture and emulator.** The scenarios use TCG and the host's ISA by
+  default. `POUF_BOOT_ARCH=amd64` or `arm64` selects a foreign guest ISA,
+  which allows 30 minutes. `POUF_QEMU` chooses the emulator, for example
+  `bazel-bin/contrib/qemu/qemu_nitro_tcg/bin/qemu-system-x86_64`.
+- **Internet.** `egress.star` and `overlay-egress.star` contact the real
+  internet, and run only with `--allow-internet`.
+- **Results.** All four have passed with Debian 12 on ARM64 and x86-64 guests,
+  under TCG on an ARM64 host.
 
-The egress guest test contacts the real internet, so it needs a second opt-in.
-It boots one guest with `--egress public` and checks from inside it that:
-- `deb.debian.org` resolves through DNS forwarding;
-- an HTTP fetch returns 200;
-- link-local `169.254.170.2`, the Azure WireServer, a private address and one
-  of the host's own addresses are each refused within 5 s;
-- `ping` to an outside address fails.
-
-On the host it checks the report counters and the `egress.jsonl` reasons:
-
-```sh
-POUF_INTEGRATION=1 POUF_TEST_EGRESS=1 \
-POUF_CLOUD_INIT_IMAGE=/path/to/genericcloud.qcow2 \
-POUF_CLOUD_INIT_USER=debian \
-go test -v -timeout 15m ./internal/qemu -run TestEgressGuestIntegration
-```
-
-It has passed with Debian 12 ARM64 under TCG on an EC2 run.
-
-Integration tests that use the shared artifact helper (currently the overlay
-and egress tests) keep their run directories when they fail. Set `POUF_TEST_ARTIFACTS=DIR`
-to keep them under `DIR/TEST-TIMESTAMP/` even when they pass. On failure, the
-test output names the directory and includes the tails of each run's
-`assertions.jsonl`, `provisioning.log`, `guest-diagnostics/index.json`,
-`metadata.jsonl`, `serial.log` and `qemu.log`.
+The shared Go helper `integrationArtifacts` remains available to Go
+integration tests. A test that uses it keeps its run directories when it
+fails, and `POUF_TEST_ARTIFACTS=DIR` keeps them under `DIR/TEST-TIMESTAMP/`
+even when it passes. On failure, the test output names the directory and
+includes the tails of each run's `assertions.jsonl`, `provisioning.log`,
+`guest-diagnostics/index.json`, `metadata.jsonl`, `serial.log` and
+`qemu.log`.
 
 Native VMBus acceptance requires the custom QEMU build on a Linux/amd64 KVM
 host and a matching unchanged cloud-init image:

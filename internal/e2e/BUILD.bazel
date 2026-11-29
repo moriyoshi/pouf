@@ -21,6 +21,7 @@ go_library(
         "//internal/qemu",
         "//internal/report",
         "//internal/vmcli",
+        "@net_starlark_go//lib/json",
         "@net_starlark_go//starlark",
         "@net_starlark_go//syntax",
         "@org_golang_x_crypto//ssh",

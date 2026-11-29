@@ -105,8 +105,8 @@ of `JOURNAL.md`.
 - [ ] **overlay-vfio-and-plugin-mac**: The vfio-user ENA/gVNIC endpoints (`internal/qemu/ena_vfio_linux.go`, `gvnic_vfio_linux.go`) and the Azure ARM64 TCG plugin path hard-code the one-guest MAC `52:54:00:12:34:56`, so `Config.Normalize` rejects them with `--network overlay:NAME`. Pass the lease MAC through to them, then lift the restriction. -- *source: ## 2026-11-29 — overlay network*
 - [ ] **overlay-gce-slash32**: GCE VPCs lease a `/32` and route all traffic through the gateway. The overlay fabric applies GCE's proxy-ARP and MAC rewrite rules, but DHCP still hands every provider a `/24`, because changing it alters validated one-guest GCE boots. Add `/32` leases for GCE overlays and check guest behavior. -- *source: ## 2026-11-29 — overlay network*
 - [ ] **egress-guest-evidence**: Egress guest evidence so far, all EC2 under TCG:
-  - single-guest Debian 12 ARM64 (`TestEgressGuestIntegration`);
-  - an in-process two-guest overlay on Debian 12 ARM64 and x86-64 (`TestOverlayEgressIntegration`).
+  - single-guest Debian 12, ARM64 and x86-64 (`e2e/scenarios/egress.star`);
+  - an in-process two-guest overlay, Debian 12 ARM64 and x86-64 (`e2e/scenarios/overlay-egress.star`).
 
   No guest has used egress through the `pouf network up --egress` daemon, under KVM, on GCE or Azure, or with `--egress-allow`. ICMP and IPv6 egress are not provided. -- *source: ## 2026-11-29 — egress guest test*
 - [ ] **overlay-azure-runners**: `pouf msvm` and `pouf msvm-x64` still create private one-guest networks and cannot join an overlay. -- *source: ## 2026-11-29 — overlay network*

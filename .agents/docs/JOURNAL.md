@@ -1179,3 +1179,54 @@ Still not shown in a guest:
   - reboot-mode hold;
   - egress scenarios;
   - x86-64.
+
+## 2026-11-29 — Starlark harness step 2: ported scenarios
+
+### Ported
+
+The three Go guest tests from this session are now Starlark scenarios in
+`e2e/scenarios/`, and the Go versions were removed:
+
+- `overlay-two-guests.star` replaces `TestOverlayTwoGuestsIntegration`.
+  Each guest's IMDS instance ID must match cloud-init's cached ID and differ
+  from its peer's. Each guest must also resolve, TCP-connect to and ping its
+  peer.
+- `egress.star` replaces `TestEgressGuestIntegration`.
+- `overlay-egress.star` replaces `TestOverlayEgressIntegration`.
+
+Hold mode removed the `sleep 60` keep-alive hack: peers stay up between
+`start()` and `stop()`.
+
+### Harness changes
+
+- The go.starlark.net `json` module is predeclared, so scenarios can read
+  `egress.jsonl` with `read_file` and `json.decode`.
+- Guest-side Python runs through a shell heredoc helper (`py()`), which
+  avoids nested quoting.
+- Preflight detected `--egress public` in egress.star's argument list, and
+  required `--allow-internet`.
+
+### Results
+
+All runs are Debian 12 under TCG on the ARM64 host.
+
+- **ARM64:**
+  - `egress.star`: 62 s.
+  - `overlay-egress.star`: 64 s.
+  - `overlay-two-guests.star`: 72 s. Its first run failed on the scenario's
+    own last line, which read `a.ip` after `stop()`. The harness offers
+    `.ip` only while a VM runs, by design.
+- **x86-64** (Bazel `qemu_nitro_tcg` emulator, `POUF_QEMU`): all four passed.
+  - `smoke.star`: 107 s.
+  - `overlay-two-guests.star`: 100 s.
+  - `egress.star`: 89 s.
+  - `overlay-egress.star`: 102 s.
+- **Egress evidence:** both architectures recorded the same denial reasons
+  for 169.254.170.2, 168.63.129.16, 192.168.0.1 and the host address, and 1
+  allowed fetch plus 3 denials per overlay instance.
+
+### Verification
+
+- **Go:** `go vet` and `go test` pass for internal/qemu and internal/e2e.
+- **Bazel:** `bazel test //internal/e2e/... //cmd/pouf-e2e:all
+  //internal/qemu:qemu_test` passes.
