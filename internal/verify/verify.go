@@ -152,6 +152,12 @@ func verifyBoot(ctx context.Context, opts Options) (result Result, err error) {
 	defer client.Close()
 	stop := context.AfterFunc(ctx, func() { _ = client.Close() })
 	defer stop()
+	// Registered last so it runs first, while the client is still open.
+	defer func() {
+		if err != nil {
+			collectGuestDiagnostics(ctx, client, opts, &result)
+		}
+	}()
 	result.add("ssh-key-delivery", report.Passed, "Authenticated using an ephemeral key supplied only through provider metadata.")
 	fmt.Fprintln(log, "Authenticated host key:", result.HostKeyFingerprint)
 	if opts.OnAuthenticated != nil {
@@ -228,7 +234,9 @@ func verifyBoot(ctx context.Context, opts Options) (result Result, err error) {
 		if opts.OnAssertion != nil {
 			opts.OnAssertion(index, false)
 		}
-		stdout, stderr, commandErr := command(ctx, client, cmd)
+		run := runCommand(ctx, client, cmd)
+		stdout, stderr, commandErr := run.stdout, run.stderr, run.err
+		recordAssertion(opts.Directory, index, cmd, run)
 		if opts.OnAssertion != nil {
 			opts.OnAssertion(index, true)
 		}
@@ -413,8 +421,9 @@ func connect(ctx context.Context, opts Options) (*ssh.Client, string, error) {
 }
 
 type boundedBuffer struct {
-	mu   sync.Mutex
-	data bytes.Buffer
+	mu        sync.Mutex
+	data      bytes.Buffer
+	truncated bool
 }
 
 func (b *boundedBuffer) Write(p []byte) (int, error) {
@@ -424,9 +433,15 @@ func (b *boundedBuffer) Write(p []byte) (int, error) {
 	remaining := 256*1024 - b.data.Len()
 	if len(p) > remaining {
 		p = p[:remaining]
+		b.truncated = true
 	}
 	_, _ = b.data.Write(p)
 	return size, nil
+}
+func (b *boundedBuffer) Truncated() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.truncated
 }
 func (b *boundedBuffer) Bytes() []byte {
 	b.mu.Lock()
@@ -435,19 +450,8 @@ func (b *boundedBuffer) Bytes() []byte {
 }
 
 func command(ctx context.Context, client *ssh.Client, cmd string) ([]byte, []byte, error) {
-	session, err := client.NewSession()
-	if err != nil {
-		return nil, nil, err
-	}
-	defer session.Close()
-	var stdout, stderr boundedBuffer
-	session.Stdout = &stdout
-	session.Stderr = &stderr
-	err = session.Run(cmd)
-	if ctx.Err() != nil {
-		err = ctx.Err()
-	}
-	return stdout.Bytes(), stderr.Bytes(), err
+	r := runCommand(ctx, client, cmd)
+	return r.stdout, r.stderr, r.err
 }
 
 func saveEvidence(dir string, e *Evidence) error {

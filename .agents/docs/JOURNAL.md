@@ -819,3 +819,158 @@ pre-rename fixtures byte for byte. Regenerated:
   - `qemu_hyperv_tcg`: `POUF_HV_TCG_CPU_PASS`, `POUF_HV_TCG_SYNIC_PASS`,
     `cpu_reset` and `synic_reset_with_pending_message` passed.
   - `//:vmbus_tcg_probe` and `//contrib/msvm:msvm_x64_tcg_bundle` built.
+
+## 2026-11-29 — Overlay milestone 1: internal/network Fabric
+- `internal/network` now has `Fabric` (fabric.go): one gVisor services NIC behind an IPv4 router with proxy ARP (provider MAC rules) with up to 64 ports (`Attach`), per-attachment DHCP/DNS/HTTP dispatch (by request remote IP), SSH, probe, errors and counters. `network.New` builds a fabric with one slot-0 attachment flagged legacy.
+- Legacy attachments deliberately skip IPv4/ARP source checks (an existing test sends from an off-subnet source), hand every guest frame to the services stack and deliver all services frames to the single port (tests use arbitrary guest MACs), and cancel the whole fabric when the stream ends. Overlay attachments enforce port security and detach alone.
+- Pre-existing flake, reproduced on the unmodified HEAD copy (about 2 of 40 under `-race`): `TestMetadataOverEthernetAndInstanceIsolation` times out on its 2 s client deadline. Not caused by the fabric change.
+- Not yet done: DHCP chaddr is not tied to the sending port (a port can solicit another lease's offer; the reply still goes only to the chaddr port).
+
+## 2026-11-29 — overlay: EC2 per-MAC metadata bug and two-guest failure analysis
+
+### Scope
+
+- Test: `TestOverlayTwoGuestsIntegration`, two guests (`a`, `b`) on one
+  in-process EC2 fabric.
+- Guests: Debian 12 ARM64 (`/tmp/puffy-debian12-arm64.qcow2`, cloud-init
+  22.4.2), TCG, virtio-net, provisioning verification.
+- Both runs failed. These findings come from the kept artifacts of the second
+  run (`.agents-workspace/tmp/overlay-arm64-run/`) and from code reading.
+
+### EC2 MAC bug (real overlay bug)
+
+- `internal/provider/ec2/metadata.go` served `mac` and every
+  `network/interfaces/macs/<mac>/...` key with the hard-coded one-guest MAC
+  `52:54:00:12:34:56`.
+- On an overlay, the second attachment has lease MAC `52:54:00:12:34:57`.
+  - cloud-init's `DataSourceEc2Local` first fetches metadata over its own
+    ephemeral DHCP lease, which works.
+  - It then renders the permanent network config from the per-MAC metadata.
+    That config matches no interface.
+- Observed in instance `a` (slot 1, `10.0.2.16`), from its serial log:
+  - cloud-init's net-device table shows `enp0s3 | False` with no address, for
+    hardware address `52:54:00:12:34:57`.
+  - `systemd-networkd-wait-online` hung.
+- `sshd` started and cloud-init finished, but SSH from the host never
+  connected. The run ended `inconclusive` on the 12-minute deadline.
+- Fabric counters showed normal traffic: 235 frames from the guest, 596 to it,
+  1 DHCP offer and ACK, 36 metadata requests, no spoofed or unroutable
+  drops. The fabric was not at fault.
+- Only slot 0 could ever be fully provisioned on an EC2 overlay. The fabric
+  unit tests did not catch it, because none of them runs cloud-init against
+  the fixture.
+- GCE and Azure fixtures already took the MAC from the runner.
+
+### Fix
+
+- `ec2.Config.MAC` defaults to the old MAC and is validated as a 6-byte
+  Ethernet address. The `mac` key and the per-MAC keys use it.
+- `internal/qemu/run.go` sets `metadata.MAC = guestMAC`, the lease MAC on an
+  overlay and the fixed MAC otherwise.
+- Regression test `TestMetadataNetworkInterfaceFollowsMAC`
+  (`internal/provider/ec2`) checks:
+  - the `mac` key and the per-MAC keys;
+  - the MAC listing;
+  - that the one-guest MAC is no longer served;
+  - that invalid MACs are rejected.
+
+### The other failure: a wrong test expectation, not a guest problem
+
+- In run 1, instance `a` (slot 0, `:56`) failed its first assertion, an IMDSv2
+  `instance-id` comparison done with `curl`.
+- An earlier claim in this session that `curl` was missing from the image was
+  wrong. A disposable raw copy of the image contains `/usr/bin/curl`, `wget`,
+  `ping` and `python3`, and the dpkg lists include `curl`, `libcurl4` and
+  `iputils-ping`.
+- The actual cause:
+  - `Run` already assigns a random EC2, GCE or Azure instance ID per run,
+    before overlay setup.
+  - The overlay hook's derive-from-name ID only applied when the ID was
+    empty, so it never ran.
+  - The test compared against that derived value.
+- Run 2 confirmed it. Instance `b` read `i-704f3728e0bf1335e`, which was its
+  run's random ID, while expecting the derived `i-ef46064fc08dfd77b`. The
+  runner's own `instance-identity` check passed.
+- The derived-ID code was deleted. Random per-run IDs already keep instances
+  distinct. The instance name remains the GCE name and the Azure hostname.
+- The test now sets an explicit, distinct `InstanceID` per guest.
+- Run 1's instance `b` (slot 1) timed out on SSH, which is consistent with the
+  MAC bug.
+
+### Harness changes made in response
+
+- `integrationArtifacts(t)` keeps every run directory of a failed integration
+  test, under `POUF_TEST_ARTIFACTS` or the system temp dir, and logs the tails
+  of the key files.
+- `assertions.jsonl` has one record per guest command: exit status, timing
+  and bounded output.
+- `guest-diagnostics/` is a bounded bundle collected over SSH when a check
+  fails after authentication. It is not collected when SSH never
+  authenticates, as in this bug.
+- `--capture-network` writes a bounded `network.pcap` per guest port,
+  recorded before port security.
+- The overlay test enables capture and prints the guest's network state to
+  the serial console from user-data. That covers the no-SSH case.
+
+### Verification
+
+- **Go:** `gofmt -l`, `go vet ./...` and `go test ./...` pass.
+- **Bazel:** all 34 test targets pass.
+- **Not yet shown:** the two-guest guest test passing with the fix. A third
+  ARM64 run was in progress when this entry was written.
+
+### Result after the fix (ARM64)
+
+`TestOverlayTwoGuestsIntegration` passed in 143 s. Setup:
+
+- Debian 12 ARM64, TCG, 2 vCPUs, virtio-net, EC2 metadata, provisioning
+  verification.
+- Artifacts are in
+  `.agents-workspace/tmp/test-artifacts/TestOverlayTwoGuestsIntegration-20261129T092029Z/`.
+
+Per guest, from `assertions.jsonl` (all exit 0):
+
+- **IMDSv2 `instance-id`:** each guest read its own ID, `a` → `i-0000000000000000a`
+  and `b` → `i-0000000000000000b`.
+- **Peer DNS:** `getent` resolved the peer's `<name>.pouf.internal` to the
+  peer's lease.
+- **Peer TCP:** a connection to the peer's port 22 returned the peer's
+  OpenSSH banner.
+- **Peer ICMP:** `ping` got 3/3 replies.
+
+Further observations:
+
+- `a` held slot 1 (`10.0.2.16`, `52:54:00:12:34:57`) and was fully
+  provisioned. That confirms the per-MAC fix in a guest.
+- Spoofed and unroutable drops were 0 on both ports.
+- Each `network.pcap` was complete: 1601 and 1454 frames, no drops, with
+  frame counts equal to received plus sent.
+
+What this does not show:
+
+- other providers, x86-64, KVM, or provider NICs;
+- more than two instances;
+- the `pouf network` daemon path, which ran no guest.
+
+### Result on x86-64
+
+`TestOverlayTwoGuestsIntegration` also passed for x86-64 guests, in 158 s.
+
+- Variables: `POUF_BOOT_ARCH=amd64` and
+  `POUF_OVERLAY_QEMU=bazel-bin/contrib/qemu/qemu_nitro_tcg/bin/qemu-system-x86_64`.
+- Image: `/tmp/puffy-debian12-amd64.qcow2`, kernel
+  `6.1.0-54-cloud-amd64` (from serial), BIOS boot.
+- Emulation: TCG on an ARM64 host, 2 vCPUs, virtio-net.
+- Artifacts:
+  `.agents-workspace/tmp/test-artifacts/TestOverlayTwoGuestsIntegration-20261129T092320Z/`.
+
+The same four assertions passed for both guests:
+
+- each read its own IMDSv2 `instance-id`;
+- the peer's name resolved to its lease;
+- the peer's OpenSSH banner arrived over TCP;
+- `ping` got 3/3 replies.
+
+Here `b` held slot 1 (`10.0.2.16`, `:57`). The per-MAC fix was therefore
+exercised on the other instance than in the ARM64 run. The scope limits are
+the same as for the ARM64 run.

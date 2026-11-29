@@ -11,10 +11,12 @@ go_library(
         "//internal/msvmcli",
         "//internal/msvmx64",
         "//internal/network",
+        "//internal/overlay",
         "//internal/provider/azure",
         "//internal/provider/ec2",
         "//internal/provider/gce",
         "//internal/qemu",
+        "//internal/report",
     ],
 )
 
@@ -28,5 +30,12 @@ go_test(
     srcs = glob(["*_test.go"]),
     data = ["//internal/msvmx64:testdata/efi_pci_nvme_probe.bin"],
     embed = [":pouf_lib"],
-    deps = ["//internal/provider/gce", "//internal/testutil/efidisk"],
+    deps = [
+        "//internal/network",
+        "//internal/overlay",
+        "//internal/provider/gce",
+        "//internal/qemu",
+        "//internal/report",
+        "//internal/testutil/efidisk",
+    ],
 )

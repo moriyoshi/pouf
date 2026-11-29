@@ -36,8 +36,10 @@ go_test(
     srcs = [
         "azure_arm64_tcg_test.go",
         "azure_arm64_efi_test.go",
+        "capture_test.go",
         "config_test.go",
         "guest_diagnostics_test.go",
+        "overlay_test.go",
         "process_fence_test.go",
         "provider_capabilities_test.go",
         "qmp_test.go",
@@ -49,6 +51,7 @@ go_test(
     embed = [":qemu"],
     deps = [
         "//internal/image",
+        "//internal/network",
         "//internal/provider/azure",
         "//internal/report",
         "//internal/testutil/efidisk",

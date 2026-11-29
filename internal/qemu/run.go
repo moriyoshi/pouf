@@ -65,6 +65,9 @@ func writeAzureARM64Installer(path string) error {
 }
 
 type RunOptions struct {
+	// AttachNetwork joins the run to the overlay named by Config.Overlay
+	// when Config.Network is "overlay"; it is unused otherwise.
+	AttachNetwork       NetworkAttacher
 	AzureMetadata       azure.Config
 	OnMetadataReady     func(string)
 	GCEMetadata         gce.Config
@@ -668,18 +671,58 @@ func execute(ctx context.Context, opts RunOptions, cfg Config, r *report.Report)
 	var gvnicVFIOErrors <-chan error
 	var mediatedFence *processFence
 	var ebsVFIOErrors <-chan error
-	var guestNetwork *network.Network
+	var guestNetwork GuestNetwork
 	var provisioningISO string
-	if cfg.Network == "isolated" {
+	guestIP, guestMAC := network.GuestIP, network.GuestMAC
+	if cfg.privateNetwork() {
 		var handler http.Handler
 		var wireHandler, hostPluginHandler http.Handler
+		var lease NetworkLease
+		var capture *network.PcapWriter
+		if cfg.CaptureNetwork {
+			capFile, capErr := os.OpenFile(filepath.Join(r.Directory, "network.pcap"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+			if capErr != nil {
+				return fail(fmt.Errorf("create network capture: %w", capErr))
+			}
+			// Registered before the network's own defer, so the file closes after the network.
+			defer func() {
+				if closeErr := capFile.Close(); closeErr != nil {
+					r.Add("network-capture-close", report.Inconclusive, false, fmt.Sprintf("close network.pcap: %v", closeErr))
+				}
+			}()
+			capture = network.NewPcapWriter(capFile, 0)
+		}
+		if cfg.Network == "overlay" {
+			if opts.AttachNetwork == nil {
+				return fail(fmt.Errorf("overlay %q requires an overlay attacher", cfg.Overlay))
+			}
+			lease, err = opts.AttachNetwork.Reserve(ctx, NetworkReservation{
+				Overlay: cfg.Overlay, InstanceName: cfg.InstanceName, Provider: cfg.Metadata, MTU: guestNetworkMTU(cfg),
+				SocketPath: filepath.Join(controlDir, "network.sock"), SSH: cfg.SSH, SSHPort: cfg.SSHPort, ObserveARP: opts.onARP, Capture: capture,
+			})
+			if err != nil {
+				return fail(fmt.Errorf("join overlay %q: %w", cfg.Overlay, err))
+			}
+			defer lease.Release()
+			guestIP, guestMAC = lease.IP(), lease.MAC()
+			// Instance IDs are already random per run (above), so instances on
+			// one overlay never share them. The instance name is the guest's
+			// provider name or hostname where the provider has one.
+			if gceMetadata.Name == "" {
+				gceMetadata.Name = cfg.InstanceName
+			}
+			if azureMetadata.Hostname == "" {
+				azureMetadata.Hostname = cfg.InstanceName
+			}
+		}
 		if cfg.Metadata != "none" {
 			trace, err := os.OpenFile(filepath.Join(r.Directory, "metadata.jsonl"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 			if err != nil {
 				return fail(err)
 			}
 			defer trace.Close()
-			metadata.PrivateIP = network.GuestIP
+			metadata.PrivateIP = guestIP
+			metadata.MAC = guestMAC
 			if cfg.Arch == "arm64" {
 				metadata.Architecture = "arm64"
 			} else {
@@ -687,8 +730,8 @@ func execute(ctx context.Context, opts RunOptions, cfg Config, r *report.Report)
 			}
 			writer := &cappedWriter{w: trace, remaining: 8 * 1024 * 1024}
 			if cfg.Metadata == "azure" {
-				azureMetadata.PrivateIP = network.GuestIP
-				azureMetadata.MAC = network.GuestMAC
+				azureMetadata.PrivateIP = guestIP
+				azureMetadata.MAC = guestMAC
 				azureMetadata.AdminUser = cfg.SSHUser
 				wireLog, openErr := os.OpenFile(filepath.Join(r.Directory, "wire.jsonl"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 				if openErr != nil {
@@ -716,8 +759,8 @@ func execute(ctx context.Context, opts RunOptions, cfg Config, r *report.Report)
 					return fail(err)
 				}
 			} else if cfg.Metadata == "gce" {
-				gceMetadata.PrivateIP = network.GuestIP
-				gceMetadata.MAC = network.GuestMAC
+				gceMetadata.PrivateIP = guestIP
+				gceMetadata.MAC = guestMAC
 				gceMetadata.SSHUser = cfg.SSHUser
 				gceMetadata.FreezeStartupScript = cfg.VerifyStartupScript
 				gceMetadata.MTU = int(guestNetworkMTU(cfg))
@@ -752,16 +795,33 @@ func execute(ctx context.Context, opts RunOptions, cfg Config, r *report.Report)
 				return fail(err)
 			}
 		}
-		netConfig := network.Config{ObserveARP: opts.onARP, WireServer: wireHandler, HostPlugin: hostPluginHandler, MetadataProvider: cfg.Metadata, SocketPath: filepath.Join(controlDir, "network.sock"), Metadata: handler, SSH: cfg.SSH, SSHPort: cfg.SSHPort, MTU: guestNetworkMTU(cfg)}
-		guestNetwork, err = network.New(ctx, netConfig)
+		netConfig := network.Config{ObserveARP: opts.onARP, WireServer: wireHandler, HostPlugin: hostPluginHandler, MetadataProvider: cfg.Metadata, SocketPath: filepath.Join(controlDir, "network.sock"), Metadata: handler, SSH: cfg.SSH, SSHPort: cfg.SSHPort, MTU: guestNetworkMTU(cfg), Capture: capture}
+		if lease != nil {
+			guestNetwork, err = lease.Start(ctx, NetworkHandlers{Metadata: handler, WireServer: wireHandler, HostPlugin: hostPluginHandler})
+		} else {
+			var private *network.Network
+			if private, err = network.New(ctx, netConfig); err == nil {
+				guestNetwork = private
+			}
+		}
 		if err != nil {
 			return fail(fmt.Errorf("guest network: %w", err))
 		}
-		defer func() { guestNetwork.Close(); r.Network = guestNetwork.Snapshot() }()
+		defer func() {
+			guestNetwork.Close()
+			r.Network = guestNetwork.Snapshot()
+			if capture != nil {
+				r.Add("network-capture", report.Inconclusive, false, networkCaptureDetail(r.Network))
+			}
+		}()
 		r.Network = guestNetwork.Snapshot()
 		networkErrors = guestNetwork.Errors()
 		verificationOptions.Dial = guestNetwork.DialGuestSSH
-		r.Add("network-services", report.Passed, true, "Isolated DHCP and local DNS started; host/internet egress is denied. Guest connectivity is not inferred from service startup.")
+		if lease != nil {
+			r.Add("network-services", report.Passed, true, fmt.Sprintf("Joined overlay %q as %s (%s, %s); host/internet egress is denied. Guest connectivity is not inferred from service startup.", cfg.Overlay, cfg.InstanceName, guestIP, guestMAC))
+		} else {
+			r.Add("network-services", report.Passed, true, "Isolated DHCP and local DNS started; host/internet egress is denied. Guest connectivity is not inferred from service startup.")
+		}
 		if opts.OnNetworkReady != nil {
 			opts.OnNetworkReady(r.Network)
 		}
@@ -879,6 +939,7 @@ func execute(ctx context.Context, opts RunOptions, cfg Config, r *report.Report)
 		observer.trigger = steps[0].Trigger
 	}
 	launchConfig := cfg
+	launchConfig.guestMAC = guestMAC
 	if opts.poweroffAfterVerify {
 		// Keep reboot emulation enabled: a guest reboot must not masquerade
 		// as a successful poweroff through QEMU's -no-reboot exit behavior.
@@ -1552,4 +1613,17 @@ func recordVerification(r *report.Report, result verify.Result) {
 	if result.RebootEvidence != nil {
 		r.RebootEvidence = "reboot/guest-evidence.json"
 	}
+}
+
+// networkCaptureDetail describes a finished network.pcap. The capture is
+// diagnostic evidence only, so its check is informational.
+func networkCaptureDetail(s network.Snapshot) string {
+	d := fmt.Sprintf("Recorded %d Ethernet frames (%d file bytes) to network.pcap at the guest port boundary.", s.CaptureFrames, s.CaptureBytes)
+	if s.CaptureDropped > 0 {
+		d += fmt.Sprintf(" %d frames were not recorded because the capture size cap was reached.", s.CaptureDropped)
+	}
+	if s.CaptureError != "" {
+		d += " Capture stopped after a write error: " + s.CaptureError + "."
+	}
+	return d
 }

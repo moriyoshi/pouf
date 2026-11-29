@@ -24,6 +24,7 @@ import (
 	"pouf/internal/provider/ec2"
 	"pouf/internal/provider/gce"
 	"pouf/internal/qemu"
+	"pouf/internal/report"
 )
 
 func main() {
@@ -64,6 +65,10 @@ func run(ctx context.Context, args []string, out, stderr io.Writer) error {
 		return runMSVMX64(ctx, args[1:], out, stderr)
 	case "metadata":
 		return metadata(ctx, args[1:], out, stderr)
+	case "cluster":
+		return cluster(ctx, args[1:], out, stderr)
+	case "network":
+		return networkCommand(ctx, args[1:], out, stderr)
 	default:
 		return fmt.Errorf("unknown command %q; use pouf help", args[0])
 	}
@@ -80,6 +85,8 @@ Usage:
   pouf msvm-x64 --image IMAGE --bundle DIR [--expect-serial TEXT | --verify-provisioning]
   pouf metadata ec2|gce [options]
   pouf metadata update --socket PATH --file UPDATE.json
+  pouf cluster SPEC.json
+  pouf network up|ls|down [options]
   pouf version
 
 Use "pouf COMMAND --help" for options. Place options before IMAGE.
@@ -206,6 +213,33 @@ func inspect(ctx context.Context, args []string, out, stderr io.Writer) error {
 }
 
 func runVM(ctx context.Context, command string, args []string, out, stderr io.Writer) error {
+	inv, err := parseVMArgs(command, args, stderr)
+	if inv == nil {
+		return err
+	}
+	if inv.opts.Config.Network == "overlay" {
+		attacher, closeAttacher, err := overlayAttacher(ctx, inv.opts.Config.Overlay)
+		if err != nil {
+			return err
+		}
+		defer closeAttacher()
+		inv.opts.AttachNetwork = attacher
+	}
+	_, err = inv.execute(ctx, out, stderr)
+	return err
+}
+
+// vmInvocation is a parsed and validated run or check command. Its options
+// may be adjusted (output root, overlay attacher) before execute.
+type vmInvocation struct {
+	opts    qemu.RunOptions
+	image   string
+	timeout time.Duration
+}
+
+// parseVMArgs parses run/check arguments. It returns a nil invocation and nil
+// error when the arguments only requested help.
+func parseVMArgs(command string, args []string, stderr io.Writer) (*vmInvocation, error) {
 	f := flags(command, stderr)
 	var cfg qemu.Config
 	f.StringVar(&cfg.QEMUBinary, "qemu-binary", "", "explicit QEMU executable path or command name")
@@ -226,6 +260,7 @@ func runVM(ctx context.Context, command string, args []string, out, stderr io.Wr
 	f.StringVar(&cfg.GCEDiskDeviceName, "gce-disk-device-name", "", "GCE Persistent Disk root device name, for example boot-disk")
 	f.BoolVar(&cfg.ProviderHardware, "provider-hardware", false, "select provider storage and networking (Azure ARM64 TCG requires its plugin and an EFI boot volume or automatic EFI preparation)")
 	f.BoolVar(&cfg.VerifyGuestNetwork, "verify-guest-network", false, "after the serial assertion, require an ICMP echo reply from the isolated guest")
+	f.BoolVar(&cfg.CaptureNetwork, "capture-network", false, "record the guest's Ethernet frames to network.pcap in the run directory (bounded)")
 	f.StringVar(&cfg.Profile, "profile", "", "ec2, gce, azure, or generic; defaults to the metadata provider")
 	f.BoolVar(&cfg.VerifyReprovisioning, "verify-reprovisioning", false, "capture a provisioned disk after poweroff and verify it as a new EC2 instance")
 	f.BoolVar(&cfg.VerifyReboot, "verify-reboot", false, "verify provisioning, request a graceful reboot, and verify the next boot")
@@ -239,7 +274,8 @@ func runVM(ctx context.Context, command string, args []string, out, stderr io.Wr
 	reprovisionData := f.String("reprovision-user-data", "", "replacement user-data file for the second instance; defaults to --user-data")
 	f.Var(&assertions, "assert-command", "guest command that must exit successfully after provisioning; repeatable")
 	f.StringVar(&cfg.NetworkDevice, "network-device", "", "network controller: virtio (default), experimental ena, ena-vfio, gvnic or gvnic-vfio")
-	f.StringVar(&cfg.Network, "network", "isolated", "isolated (DHCP, local DNS, no egress) or none")
+	f.StringVar(&cfg.Network, "network", "isolated", "isolated (DHCP, local DNS, no egress), none, or overlay:NAME (join a running pouf network)")
+	f.StringVar(&cfg.InstanceName, "instance-name", "", "instance name on an overlay network; also its DNS name NAME.pouf.internal")
 	f.IntVar(&cfg.NetworkMTU, "network-mtu", 0, "isolated network and DHCP MTU (68-9001; device limits and defaults apply)")
 	f.StringVar(&cfg.Metadata, "metadata", "", "ec2, gce, azure, or none; defaults to the selected profile, otherwise ec2")
 	f.BoolVar(&cfg.SSH, "ssh", false, "forward an automatically assigned loopback port to guest SSH")
@@ -267,38 +303,38 @@ func runVM(ctx context.Context, command string, args []string, out, stderr io.Wr
 	f.Var(&serialSend, "serial-send", "literal serial input; repeat to match triggers in order")
 	if err := f.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			return nil
+			return nil, nil
 		}
-		return err
+		return nil, err
 	}
 	if f.NArg() != 1 {
-		return fmt.Errorf("usage: pouf %s [options] IMAGE", command)
+		return nil, fmt.Errorf("usage: pouf %s [options] IMAGE", command)
 	}
 	if *timeout <= 0 {
-		return errors.New("timeout must be positive")
+		return nil, errors.New("timeout must be positive")
 	}
 	if cfg.VerifyGuestNetwork && *expect == "" {
-		return errors.New("--verify-guest-network requires --expect-serial")
+		return nil, errors.New("--verify-guest-network requires --expect-serial")
 	}
 	steps, err := makeSerialSteps(serialAfter, serialSend)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if command == "check" && *expect == "" && !cfg.VerifyProvisioning && !cfg.VerifyReboot && !cfg.VerifyReprovisioning && !cfg.VerifyStartupScript && !cfg.VerifyGuestAgent && !cfg.VerifyVMBusHeartbeat {
-		return errors.New("check requires --expect-serial, --verify-provisioning, --verify-reboot, --verify-reprovisioning, --verify-startup-script, --verify-guest-agent, or --verify-vmbus-heartbeat; QEMU startup alone does not establish guest boot")
+		return nil, errors.New("check requires --expect-serial, --verify-provisioning, --verify-reboot, --verify-reprovisioning, --verify-startup-script, --verify-guest-agent, or --verify-vmbus-heartbeat; QEMU startup alone does not establish guest boot")
 	}
 	if len(assertions) > 0 && !cfg.VerifyProvisioning && !cfg.VerifyReboot && !cfg.VerifyReprovisioning && !cfg.VerifyStartupScript && !cfg.VerifyGuestAgent && !cfg.VerifyVMBusHeartbeat {
-		return errors.New("--assert-command requires a provisioning verification mode")
+		return nil, errors.New("--assert-command requires a provisioning verification mode")
 	}
 	if !cfg.VerifyReprovisioning && (*reprovisionData != "" || len(reprovisionAssertions) > 0) {
-		return errors.New("--reprovision-user-data and --assert-reprovision-command require --verify-reprovisioning")
+		return nil, errors.New("--reprovision-user-data and --assert-reprovision-command require --verify-reprovisioning")
 	}
 	var replacementData []byte
 	if *reprovisionData != "" {
 		var readErr error
 		replacementData, readErr = readSmallFile(*reprovisionData, 16*1024*1024)
 		if readErr != nil {
-			return readErr
+			return nil, readErr
 		}
 		if replacementData == nil {
 			replacementData = []byte{}
@@ -308,40 +344,40 @@ func runVM(ctx context.Context, command string, args []string, out, stderr io.Wr
 	if *expect != "" {
 		pattern, err = regexp.Compile(*expect)
 		if err != nil {
-			return fmt.Errorf("serial expression: %w", err)
+			return nil, fmt.Errorf("serial expression: %w", err)
 		}
 		if pattern.MatchString("") {
-			return errors.New("serial expression must not match empty output")
+			return nil, errors.New("serial expression must not match empty output")
 		}
 	}
 	cfg, err = cfg.Normalize()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if cfg.Metadata == "none" && (*userData != "" || *key != "") {
-		return errors.New("--user-data and --ssh-key require --metadata ec2, gce, or azure")
+		return nil, errors.New("--user-data and --ssh-key require --metadata ec2, gce, or azure")
 	}
 	var metadataConfig ec2.Config
 	metadataConfig.RequireToken = *requireToken
 	if err := loadMetadataFiles(&metadataConfig, *userData, *key); err != nil {
-		return err
+		return nil, err
 	}
 	var gceConfig gce.Config
 	if *initialGCE != "" {
 		if cfg.Metadata != "gce" {
-			return errors.New("--gce-metadata requires --metadata gce")
+			return nil, errors.New("--gce-metadata requires --metadata gce")
 		}
 		gceConfig.Initial, err = loadMetadataUpdate(*initialGCE)
 		if err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if *startupScript != "" {
 		if cfg.Metadata != "gce" {
-			return errors.New("--startup-script requires GCE metadata")
+			return nil, errors.New("--startup-script requires GCE metadata")
 		}
 		if err := loadStartupScript(&gceConfig, *startupScript); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if cfg.Metadata == "gce" {
@@ -350,7 +386,7 @@ func runVM(ctx context.Context, command string, args []string, out, stderr io.Wr
 			gceConfig.PublicKeys = []string{metadataConfig.PublicKey}
 		}
 		if len(gceConfig.PublicKeys) > 0 && cfg.SSHUser == "" {
-			return errors.New("GCE --ssh-key requires --ssh-user")
+			return nil, errors.New("GCE --ssh-key requires --ssh-user")
 		}
 	}
 	var azureConfig azure.Config
@@ -360,27 +396,37 @@ func runVM(ctx context.Context, command string, args []string, out, stderr io.Wr
 			azureConfig.PublicKeys = []string{metadataConfig.PublicKey}
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, *timeout)
+	return &vmInvocation{
+		image: f.Arg(0), timeout: *timeout,
+		opts: qemu.RunOptions{AzureMetadata: azureConfig, GCEMetadata: gceConfig, ReprovisionUserData: replacementData, ReprovisionCommands: reprovisionAssertions, Config: cfg, OutputRoot: *root, ExpectSerial: pattern, SerialSteps: steps, Metadata: metadataConfig, AssertCommands: assertions},
+	}, nil
+}
+
+// execute inspects the image and runs the VM, printing its report to out. It
+// also returns the report, which is nil if the run did not start.
+func (inv *vmInvocation) execute(ctx context.Context, out, stderr io.Writer) (*report.Report, error) {
+	ctx, cancel := context.WithTimeout(ctx, inv.timeout)
 	defer cancel()
-	info, err := image.Inspect(ctx, f.Arg(0))
+	info, err := image.Inspect(ctx, inv.image)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	result, runErr := qemu.Run(ctx, qemu.RunOptions{AzureMetadata: azureConfig, GCEMetadata: gceConfig, ReprovisionUserData: replacementData, ReprovisionCommands: reprovisionAssertions, Image: info, Config: cfg, OutputRoot: *root, ExpectSerial: pattern, SerialSteps: steps, Metadata: metadataConfig, AssertCommands: assertions,
-		OnMetadataReady: func(path string) { fmt.Fprintln(stderr, "Metadata control:", path) },
-		OnNetworkReady: func(info network.Snapshot) {
-			if info.SSHAddress != "" {
-				fmt.Fprintln(stderr, "SSH forward:", info.SSHAddress, "->", network.GuestIP+":22")
-			}
-		},
-	})
+	opts := inv.opts
+	opts.Image = info
+	opts.OnMetadataReady = func(path string) { fmt.Fprintln(stderr, "Metadata control:", path) }
+	opts.OnNetworkReady = func(info network.Snapshot) {
+		if info.SSHAddress != "" {
+			fmt.Fprintln(stderr, "SSH forward:", info.SSHAddress, "->", info.GuestIP+":22")
+		}
+	}
+	result, runErr := qemu.Run(ctx, opts)
 	if result != nil {
 		if err := printJSON(out, result); err != nil {
-			return errors.Join(runErr, err)
+			return result, errors.Join(runErr, err)
 		}
 		fmt.Fprintln(stderr, "Artifacts:", result.Directory)
 	}
-	return runErr
+	return result, runErr
 }
 
 func metadata(ctx context.Context, args []string, out, stderr io.Writer) error {

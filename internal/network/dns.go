@@ -14,6 +14,13 @@ import (
 
 // DNS answers only local fixture records. It never calls the host resolver.
 func dnsReply(query []byte, metadata bool, provider string) []byte {
+	return dnsReplyFor(query, metadata, provider, net.ParseIP(GuestIP), nil)
+}
+
+// dnsReplyFor answers one query. requester is the asking attachment's address,
+// which guest.pouf.internal and pouf.local resolve to; lookup resolves
+// <label>.pouf.internal for attachment names and may be nil.
+func dnsReplyFor(query []byte, metadata bool, provider string, requester net.IP, lookup func(label string) net.IP) []byte {
 	var request dnsmessage.Message
 	if err := request.Unpack(query); err != nil || request.Header.Response {
 		return nil
@@ -34,7 +41,7 @@ func dnsReply(query []byte, metadata bool, provider string) []byte {
 		case "gateway.pouf.internal.":
 			ip = net.ParseIP(GatewayIP)
 		case "guest.pouf.internal.", "pouf.local.":
-			ip = net.ParseIP(GuestIP)
+			ip = requester
 		case "metadata.google.internal.", "metadata.":
 			if metadata && provider == "gce" {
 				ip = net.ParseIP(MetadataIP)
@@ -42,6 +49,10 @@ func dnsReply(query []byte, metadata bool, provider string) []byte {
 		case "metadata.pouf.internal.":
 			if metadata {
 				ip = net.ParseIP(MetadataIP)
+			}
+		default:
+			if label, ok := strings.CutSuffix(strings.ToLower(q.Name.String()), ".pouf.internal."); ok && lookup != nil && label != "" && !strings.Contains(label, ".") {
+				ip = lookup(label)
 			}
 		}
 		if q.Class != dnsmessage.ClassINET {
@@ -73,50 +84,64 @@ func dnsReply(query []byte, metadata bool, provider string) []byte {
 	return data
 }
 
-func (n *Network) serveDNSUDP(conn *gonet.UDPConn) {
+func (f *Fabric) serveDNSUDP(conn *gonet.UDPConn) {
 	buf := make([]byte, 4096)
 	for {
 		size, peer, err := conn.ReadFrom(buf)
 		if err != nil {
-			if n.ctx.Err() == nil {
-				n.fail(err)
+			if f.ctx.Err() == nil {
+				f.fail(err)
 			}
 			return
 		}
-		n.queries.Add(1)
-		answer := dnsReply(buf[:size], n.config.Metadata != nil, n.config.MetadataProvider)
+		udpPeer, ok := peer.(*net.UDPAddr)
+		if !ok {
+			continue
+		}
+		// Queries are attributed to the attachment owning the source address;
+		// port security guarantees it on overlay ports.
+		att := f.attachmentByIP(udpPeer.IP)
+		if att == nil {
+			continue
+		}
+		att.queries.Add(1)
+		answer := dnsReplyFor(buf[:size], f.cfg.Metadata, f.cfg.Provider, att.ip, f.lookupName)
 		if answer == nil {
 			continue
 		}
 		// The guest chooses the source address. A reply that the private
 		// network cannot route is a guest packet to drop, not a host failure.
-		if udp, ok := peer.(*net.UDPAddr); !ok || !guestReplyRoutable(udp.IP) {
-			n.unroutable.Add(1)
+		if !guestReplyRoutable(udpPeer.IP) {
+			att.unroutable.Add(1)
 			continue
 		}
-		if _, err := conn.WriteTo(answer, peer); err != nil && n.ctx.Err() == nil {
-			n.fail(err)
+		if _, err := conn.WriteTo(answer, peer); err != nil && f.ctx.Err() == nil {
+			f.fail(err)
 		}
 	}
 }
 
-func (n *Network) serveDNSTCP(listener net.Listener) {
+func (f *Fabric) serveDNSTCP(listener net.Listener) {
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
-			if n.ctx.Err() == nil {
-				n.fail(err)
+			if f.ctx.Err() == nil {
+				f.fail(err)
 			}
 			return
 		}
-		if !n.track(conn) {
+		if !f.conns.track(conn) {
 			continue
 		}
-		n.goRun(func() { defer n.untrack(conn); n.dnsTCPConn(conn) })
+		f.goRun(func() { defer f.conns.untrack(conn); f.dnsTCPConn(conn) })
 	}
 }
 
-func (n *Network) dnsTCPConn(conn net.Conn) {
+func (f *Fabric) dnsTCPConn(conn net.Conn) {
+	att := f.attachmentByAddr(conn.RemoteAddr().String())
+	if att == nil {
+		return
+	}
 	for {
 		_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
 		var size [2]byte
@@ -131,8 +156,8 @@ func (n *Network) dnsTCPConn(conn net.Conn) {
 		if _, err := io.ReadFull(conn, query); err != nil {
 			return
 		}
-		n.queries.Add(1)
-		answer := dnsReply(query, n.config.Metadata != nil, n.config.MetadataProvider)
+		att.queries.Add(1)
+		answer := dnsReplyFor(query, f.cfg.Metadata, f.cfg.Provider, att.ip, f.lookupName)
 		if answer == nil {
 			return
 		}

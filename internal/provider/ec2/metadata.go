@@ -18,12 +18,15 @@ import (
 )
 
 type Config struct {
-	Architecture   string
-	InstanceID     string
-	Region         string
-	Zone           string
-	Hostname       string
-	PrivateIP      string
+	Architecture string
+	InstanceID   string
+	Region       string
+	Zone         string
+	Hostname     string
+	PrivateIP    string
+	// MAC is the guest NIC's address; the per-MAC network metadata that
+	// cloud-init matches against the interface is keyed by it.
+	MAC            string
 	PublicKey      string
 	PublicKeys     []string
 	UserData       []byte
@@ -66,6 +69,14 @@ func New(c Config, trace io.Writer) (*Service, error) {
 	if ip == nil || ip.To4() == nil {
 		return nil, fmt.Errorf("private IP must be IPv4")
 	}
+	if c.MAC == "" {
+		c.MAC = "52:54:00:12:34:56"
+	}
+	mac, err := net.ParseMAC(c.MAC)
+	if err != nil || len(mac) != 6 {
+		return nil, fmt.Errorf("MAC must be a 6-byte Ethernet address")
+	}
+	c.MAC = mac.String()
 	keys := append([]string{c.PublicKey}, c.PublicKeys...)
 	c.PublicKeys = nil
 	seen := map[string]bool{}
@@ -289,15 +300,16 @@ func (s *Service) values() map[string]string {
 		"hostname": c.Hostname, "local-hostname": c.Hostname, "local-ipv4": c.PrivateIP,
 		"placement/availability-zone": c.Zone, "placement/region": c.Region,
 		"reservation-id": "r-00000000000000001", "security-groups": "pouf",
-		"mac": "52:54:00:12:34:56", "block-device-mapping/ami": c.RootDeviceName,
-		"block-device-mapping/root":                                        c.RootDeviceName,
-		"network/interfaces/macs/52:54:00:12:34:56/mac":                    "52:54:00:12:34:56",
-		"network/interfaces/macs/52:54:00:12:34:56/local-ipv4s":            c.PrivateIP,
-		"network/interfaces/macs/52:54:00:12:34:56/device-number":          "0",
-		"network/interfaces/macs/52:54:00:12:34:56/subnet-ipv4-cidr-block": "10.0.2.0/24",
-		"network/interfaces/macs/52:54:00:12:34:56/subnet-id":              "subnet-00000000000000001",
-		"network/interfaces/macs/52:54:00:12:34:56/interface-id":           "eni-00000000000000001",
-		"network/interfaces/macs/52:54:00:12:34:56/vpc-id":                 "vpc-00000000000000001",
+		"mac": c.MAC, "block-device-mapping/ami": c.RootDeviceName,
+		"block-device-mapping/root": c.RootDeviceName,
+	}
+	nic := "network/interfaces/macs/" + c.MAC + "/"
+	for key, value := range map[string]string{
+		"mac": c.MAC, "local-ipv4s": c.PrivateIP, "device-number": "0",
+		"subnet-ipv4-cidr-block": "10.0.2.0/24", "subnet-id": "subnet-00000000000000001",
+		"interface-id": "eni-00000000000000001", "vpc-id": "vpc-00000000000000001",
+	} {
+		values[nic+key] = value
 	}
 	if len(c.PublicKeys) > 0 {
 		var labels []string

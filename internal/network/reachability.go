@@ -18,7 +18,7 @@ import (
 // ProbeGuest sends a single ICMP echo request from the isolated gateway and
 // requires a reply containing a fresh random token. It checks reachability of
 // the configured guest address; guest firewalls may block echo requests.
-func (n *Network) ProbeGuest(ctx context.Context) error {
+func (a *Attachment) ProbeGuest(ctx context.Context) error {
 	if ctx == nil {
 		return fmt.Errorf("guest probe needs a context")
 	}
@@ -26,7 +26,7 @@ func (n *Network) ProbeGuest(ctx context.Context) error {
 		return err
 	}
 	var queue waiter.Queue
-	ep, tcpErr := n.stack.NewEndpoint(icmp.ProtocolNumber4, ipv4.ProtocolNumber, &queue)
+	ep, tcpErr := a.f.stack.NewEndpoint(icmp.ProtocolNumber4, ipv4.ProtocolNumber, &queue)
 	if tcpErr != nil {
 		return fmt.Errorf("create ICMP endpoint: %s", tcpErr)
 	}
@@ -34,7 +34,7 @@ func (n *Network) ProbeGuest(ctx context.Context) error {
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
-	if tcpErr := ep.Connect(tcpip.FullAddress{NIC: 1, Addr: address(GuestIP)}); tcpErr != nil {
+	if tcpErr := ep.Connect(tcpip.FullAddress{NIC: 1, Addr: tcpip.AddrFrom4Slice(a.ip)}); tcpErr != nil {
 		return fmt.Errorf("connect ICMP endpoint: %s", tcpErr)
 	}
 	deadline := time.Now().Add(time.Second)
@@ -76,12 +76,18 @@ func (n *Network) ProbeGuest(ctx context.Context) error {
 
 // WaitGuest retries the probe until it succeeds or ctx is canceled. A timeout
 // does not distinguish a blocked ICMP echo from an unreachable guest.
-func (n *Network) WaitGuest(ctx context.Context) error {
+func (a *Attachment) WaitGuest(ctx context.Context) error {
 	if ctx == nil {
 		return fmt.Errorf("guest probe needs a context")
 	}
-	return waitGuest(ctx, n.ProbeGuest)
+	return waitGuest(ctx, a.ProbeGuest)
 }
+
+// ProbeGuest probes the network's only guest; see Attachment.ProbeGuest.
+func (n *Network) ProbeGuest(ctx context.Context) error { return n.att.ProbeGuest(ctx) }
+
+// WaitGuest retries ProbeGuest until it succeeds or ctx is canceled.
+func (n *Network) WaitGuest(ctx context.Context) error { return n.att.WaitGuest(ctx) }
 
 func waitGuest(ctx context.Context, probe func(context.Context) error) error {
 	for {

@@ -33,6 +33,7 @@ type Config struct {
 	QEMUBinary                 string `json:"qemu_binary,omitempty"`
 	ProviderHardware           bool   `json:"provider_hardware,omitempty"`
 	VerifyGuestNetwork         bool   `json:"verify_guest_network,omitempty"`
+	CaptureNetwork             bool   `json:"capture_network,omitempty"`
 	VerifyVMBusHeartbeat       bool   `json:"verify_vmbus_heartbeat"`
 	VerifyGuestAgent           bool   `json:"verify_guest_agent"`
 	VerifyStartupScript        bool   `json:"verify_startup_script"`
@@ -43,6 +44,8 @@ type Config struct {
 	VerifyProvisioning         bool   `json:"verify_provisioning"`
 	SSHUser                    string `json:"ssh_user,omitempty"`
 	Network                    string `json:"network"`
+	Overlay                    string `json:"overlay,omitempty"`
+	InstanceName               string `json:"instance_name,omitempty"`
 	NetworkMTU                 int    `json:"network_mtu,omitempty"`
 	Metadata                   string `json:"metadata"`
 	SSH                        bool   `json:"ssh"`
@@ -57,6 +60,10 @@ type Config struct {
 	FirmwareVars               string `json:"firmware_vars,omitempty"`
 	NitroUEFIChainloader       string `json:"nitro_uefi_chainloader,omitempty"`
 	NitroUEFILoaderPath        string `json:"nitro_uefi_loader_path,omitempty"`
+
+	// guestMAC is the overlay lease MAC, set by Run before building QEMU
+	// arguments. Empty means the fixed one-guest GuestMAC.
+	guestMAC string
 }
 
 const defaultEBSVolumeID = "vol-00000000000000000"
@@ -104,14 +111,35 @@ func (c Config) Normalize() (Config, error) {
 	if c.Network == "" {
 		c.Network = "isolated"
 	}
-	if c.Network != "isolated" && c.Network != "none" {
-		return c, fmt.Errorf("network must be isolated or none")
+	if name, ok := strings.CutPrefix(c.Network, "overlay:"); ok {
+		c.Network, c.Overlay = "overlay", name
 	}
-	if c.NetworkMTU != 0 && (c.Network != "isolated" || c.NetworkMTU < 68 || c.NetworkMTU > network.MaxMTU) {
+	if c.Network != "isolated" && c.Network != "none" && c.Network != "overlay" {
+		return c, fmt.Errorf("network must be isolated, none or overlay:NAME")
+	}
+	if c.Network == "overlay" {
+		if !ValidOverlayName(c.Overlay) {
+			return c, fmt.Errorf("overlay name must be a lowercase DNS label")
+		}
+		if !ValidOverlayName(c.InstanceName) || c.InstanceName == "gateway" || c.InstanceName == "guest" || c.InstanceName == "metadata" {
+			return c, fmt.Errorf("an overlay run requires --instance-name, a lowercase DNS label other than gateway, guest or metadata")
+		}
+		// The vfio-user NIC endpoints and the Azure ARM64 TCG plugin still
+		// present the fixed one-guest MAC; see docs/OVERLAY.md.
+		if c.NetworkDevice == "ena-vfio" || c.NetworkDevice == "gvnic-vfio" || c.AzureARM64TCGPlugin != "" {
+			return c, fmt.Errorf("overlay networking does not yet support vfio-user network devices or the Azure ARM64 TCG plugin")
+		}
+	} else if c.Overlay != "" || c.InstanceName != "" {
+		return c, fmt.Errorf("--instance-name and an overlay name require --network overlay:NAME")
+	}
+	if c.NetworkMTU != 0 && (!c.privateNetwork() || c.NetworkMTU < 68 || c.NetworkMTU > network.MaxMTU) {
 		return c, fmt.Errorf("network MTU must be between 68 and %d and requires isolated networking", network.MaxMTU)
 	}
-	if c.VerifyGuestNetwork && (c.Network != "isolated" || c.VerifyReboot || c.VerifyReprovisioning) {
+	if c.VerifyGuestNetwork && (!c.privateNetwork() || c.VerifyReboot || c.VerifyReprovisioning) {
 		return c, fmt.Errorf("--verify-guest-network requires isolated networking and cannot be combined with reboot or reprovisioning verification")
+	}
+	if c.CaptureNetwork && !c.privateNetwork() {
+		return c, fmt.Errorf("--capture-network requires isolated or overlay networking, not --network none")
 	}
 	if c.Metadata == "" {
 		if c.Network == "none" {
@@ -192,10 +220,10 @@ func (c Config) Normalize() (Config, error) {
 	if c.NetworkDevice == "ena" && (c.Profile != "ec2" || (c.Network == "none" && !c.ProviderHardware) || (c.Network != "none" && c.QEMUBinary == "")) {
 		return c, fmt.Errorf("ena requires the EC2 profile and an explicit experimental QEMU binary when enabled; selecting it without networking requires --provider-hardware")
 	}
-	if c.NetworkDevice == "ena-vfio" && (runtime.GOOS != "linux" || c.Profile != "ec2" || c.Network != "isolated" || c.QEMUBinary == "") {
+	if c.NetworkDevice == "ena-vfio" && (runtime.GOOS != "linux" || c.Profile != "ec2" || !c.privateNetwork() || c.QEMUBinary == "") {
 		return c, fmt.Errorf("ena-vfio requires Linux, the EC2 profile, isolated networking, and an explicit compatible QEMU binary")
 	}
-	if c.NetworkDevice == "gvnic-vfio" && (runtime.GOOS != "linux" || c.Profile != "gce" || c.Network != "isolated" || c.QEMUBinary == "") {
+	if c.NetworkDevice == "gvnic-vfio" && (runtime.GOOS != "linux" || c.Profile != "gce" || !c.privateNetwork() || c.QEMUBinary == "") {
 		return c, fmt.Errorf("gvnic-vfio requires Linux, the GCE profile, isolated networking, and an explicit compatible QEMU binary")
 	}
 	if c.NetworkDevice == "gvnic" && (c.Profile != "gce" || (c.Network == "none" && !c.ProviderHardware) || (c.Network != "none" && c.QEMUBinary == "")) {
@@ -269,7 +297,7 @@ func (c Config) Normalize() (Config, error) {
 		return c, fmt.Errorf("guest-agent verification requires the GCE profile and metadata")
 	}
 	if c.VerificationEnabled() {
-		if c.Network != "isolated" || c.Metadata != c.Profile || (c.Profile != "ec2" && c.Profile != "gce" && c.Profile != "azure") {
+		if !c.privateNetwork() || c.Metadata != c.Profile || (c.Profile != "ec2" && c.Profile != "gce" && c.Profile != "azure") {
 			return c, fmt.Errorf("provisioning verification requires matching EC2, GCE or Azure machine profile and isolated metadata")
 		}
 		if c.SSHUser == "" || strings.ContainsAny(c.SSHUser, " \t\r\n\x00") {
@@ -481,6 +509,18 @@ func (c Config) Binary() string {
 
 // Args uses JSON for block paths so filenames cannot inject QEMU options.
 // The runner starts QEMU in a short private directory for its QMP socket.
+// privateNetwork reports whether the guest gets a Pouf network with DHCP, DNS
+// and metadata: its own isolated network or an overlay attachment.
+func (c Config) privateNetwork() bool { return c.Network == "isolated" || c.Network == "overlay" }
+
+// nicMAC is the guest NIC's MAC: the overlay lease, or the fixed GuestMAC.
+func (c Config) nicMAC() string {
+	if c.guestMAC != "" {
+		return c.guestMAC
+	}
+	return network.GuestMAC
+}
+
 func (c Config) Args(overlay, vars string) []string {
 	machine, cpu := "q35", "host"
 	if c.Arch == "arm64" {
@@ -580,7 +620,7 @@ func (c Config) Args(overlay, vars string) []string {
 		} else if c.NetworkDevice == "gvnic" {
 			device = "pouf-gve-experimental"
 		}
-		nic := device + ",netdev=pouf-net,mac=" + network.GuestMAC
+		nic := device + ",netdev=pouf-net,mac=" + c.nicMAC()
 		if c.NetworkDevice == "gvnic" {
 			nic += fmt.Sprintf(",queue-pairs=%d", min(c.CPUs, gvnic.MaxQueuePairs))
 		}

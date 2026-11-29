@@ -100,6 +100,15 @@ of `JOURNAL.md`.
 - [ ] **vfio-user-msix-pba-fidelity**: QEMU 11.1.3 handles MSI-X table writes locally and forwards neither a remask table write nor a vfio-user `MASK` action, so the guest-visible PBA stays zero for vectors masked after eventfd assignment, and the client does not deassign an eventfd on remask. Decide on a backend-owned approach or document it as the supported limit. -- *source: ## Explicit vfio-user interrupt masks; ## Go vfio-user connection*
 - [ ] **ena-vfio-msix-eventfd-timeout**: An Ubuntu guest on `ena-vfio` without shared-memfd RAM hit a QEMU vfio-user MSI-X eventfd setup timeout. Determine whether same-socket bidirectional DMA blocks IRQ setup, including with twin-socket mode (the bundled clients never offer it). -- *source: ## Go vfio-user connection*
 
+### Overlay Network
+
+- [ ] **overlay-vfio-and-plugin-mac**: The vfio-user ENA/gVNIC endpoints (`internal/qemu/ena_vfio_linux.go`, `gvnic_vfio_linux.go`) and the Azure ARM64 TCG plugin path hard-code the one-guest MAC `52:54:00:12:34:56`, so `Config.Normalize` rejects them with `--network overlay:NAME`. Pass the lease MAC through to them, then lift the restriction. -- *source: ## 2026-11-29 — overlay network*
+- [ ] **overlay-gce-slash32**: GCE VPCs lease a `/32` and route all traffic through the gateway. The overlay fabric applies GCE's proxy-ARP and MAC rewrite rules, but DHCP still hands every provider a `/24`, because changing it alters validated one-guest GCE boots. Add `/32` leases for GCE overlays and check guest behavior. -- *source: ## 2026-11-29 — overlay network*
+- [ ] **overlay-egress-gateway**: Optional egress as a policy-controlled gateway node on the overlay (off by default; allow list or public-only), never reaching host loopback, link-local or cloud metadata, the real Azure WireServer, or the host's own addresses. -- *source: ## 2026-11-29 — overlay network*
+- [ ] **overlay-azure-runners**: `pouf msvm` and `pouf msvm-x64` still create private one-guest networks and cannot join an overlay. -- *source: ## 2026-11-29 — overlay network*
+- [ ] **overlay-security-groups**: The overlay allows all guest-to-guest traffic. Per-overlay rules (security groups, route tables) would sit at the fabric's single IP-level forwarding decision. -- *source: ## 2026-11-29 — overlay network*
+- [ ] **overlay-cross-host**: Overlays are single-host. Cross-host tunnels need encapsulation, membership and authentication. -- *source: ## 2026-11-29 — overlay network*
+
 ### Backends and Portability
 
 - [ ] **portability-matrix**: macOS HVF, ARM64 matrix and packaging, with a published capability matrix. The Bazel `//:pouf` CLI cross-builds for Linux/x86-64 and macOS/ARM64 but has not been executed on those hosts. -- *source: PLAN.md delivery phases; ### Bazel-built main CLI*

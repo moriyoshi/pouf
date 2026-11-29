@@ -10,6 +10,10 @@ For GCE with metadata enabled, DHCP advertises that address for DNS and includes
 `metadata` name for guests that ignore the DHCP search list. It answers fixture
 names only; it does not resolve public or project-specific names.
 
+Several VMs can share one emulated provider VPC on the same host. `pouf
+cluster` runs them together, and `pouf network` keeps an overlay running for
+separately started runs to join. See [Overlay networks](#overlay-networks-multiple-vms).
+
 For the ordinary QEMU runner, `--disk-size-mib` can grow the disposable disk
 to a specified capacity. It cannot shrink the source and does not modify the
 source image. The guest must resize its partition and filesystem itself; GPT
@@ -1152,6 +1156,147 @@ bin/pouf run --network none --arch amd64 disk.qcow2
 `--network none` defaults metadata to `none` and rejects explicit metadata or
 SSH forwarding. `--user-data` and `--ssh-key` require EC2, GCE or Azure metadata.
 
+`--capture-network` records every Ethernet frame that crosses the guest's
+network port to `network.pcap` in the run directory, in classic pcap format
+(`LINKTYPE_ETHERNET`), capped at 64 MiB. Frames are recorded before port
+security, so dropped spoofed frames are visible too. The capture is diagnostic
+only: the report adds a non-required `network-capture` check with the frame and
+byte counts and any frames dropped at the cap. It works with `--network
+isolated` and with overlays, and is rejected with `--network none`.
+
+## Overlay networks (multiple VMs)
+
+An overlay is an emulated provider VPC on one host that several VMs join. Each
+VM keeps its own disposable disk, digests, provider metadata service and
+report. The overlay owns the addresses, routes guest-to-guest traffic, and
+answers each metadata, WireServer and DNS request on behalf of the instance
+that sent it. A plain `pouf run` or `pouf check` without an overlay is
+unchanged. The design is described in [docs/OVERLAY.md](docs/OVERLAY.md).
+
+| Setting | Value |
+| --- | --- |
+| Network | `10.0.2.0/24`, gateway, DHCP and DNS at `10.0.2.2` |
+| Instance *i* (0-based, in join order) | `10.0.2.(15+i)`, MAC `52:54:00:12:34:(56+i)` in hex |
+| Instances per overlay | 1 to 64; a lease is never reused while the overlay lives |
+| DNS | Each instance is `NAME.pouf.internal`; `guest.pouf.internal` and `pouf.local` resolve to the asking instance |
+| Instance-to-instance traffic | Allowed |
+| Host/internet egress | Denied |
+
+The overlay routes by IPv4 address and answers ARP itself, as provider VPCs do.
+Instances never see each other's ARP, DHCP or broadcast frames. The MAC an ARP
+reply returns, and the source MAC a receiver sees, follow the provider:
+
+| Provider | MAC for a peer |
+| --- | --- |
+| `ec2`, `none` | the peer's own MAC |
+| `gce` | the gateway's MAC |
+| `azure` | `12:34:56:78:9a:bc` |
+
+Each port only accepts frames from its own lease MAC and IPv4 address.
+Others are dropped and counted (`spoofed_frames_dropped`), as are frames for an
+address nobody leases (`unroutable_frames_dropped`). A DHCP request may only
+ask for the port's own lease. DHCP still hands every provider a `/24`; GCE's
+`/32` lease is not emulated.
+
+Every instance gets its own random EC2 instance ID, GCE instance ID or Azure VM
+ID, and its own private IP and MAC in the provider metadata. The instance name
+becomes the GCE instance name and the Azure hostname.
+
+### Run several VMs together: `pouf cluster`
+
+`pouf cluster SPEC.json` starts every instance of a spec in one process on one
+overlay and waits for all of them:
+
+```json
+{
+  "overlay": "lab",
+  "provider": "ec2",
+  "report_dir": "out/lab",
+  "instances": [
+    {"name": "a", "args": ["--verify-provisioning", "--ssh-user", "debian",
+                           "--assert-command", "getent hosts b.pouf.internal",
+                           "--arch", "amd64", "--boot", "bios", "a.qcow2"]},
+    {"name": "b", "args": ["--verify-provisioning", "--ssh-user", "debian",
+                           "--assert-command", "getent hosts a.pouf.internal",
+                           "--arch", "amd64", "--boot", "bios", "b.qcow2"]}
+  ]
+}
+```
+
+```sh
+bin/pouf cluster --timeout 20m lab.json
+```
+
+Spec fields:
+
+| Field | Meaning |
+| --- | --- |
+| `overlay` | Overlay name, a lowercase DNS label. Defaults to `cluster`. |
+| `provider` | `ec2`, `gce`, `azure` or `none`. Every instance must use matching metadata. For `none`, pass `--metadata none` in its `args`. |
+| `mtu` | Optional overlay MTU, 68 to 9001. Every instance's network MTU must match it. |
+| `report_dir` | Output directory. It must not exist yet, or must be empty. |
+| `instances` | 1 to 64 entries, each with a unique `name` (lowercase DNS label, not `gateway`, `guest` or `metadata`) and the `args` of a `pouf check` command. |
+
+Unknown spec fields are rejected. The cluster supplies `--network`,
+`--instance-name` and `--output` itself and rejects instances that try to
+override them.
+
+The instances run concurrently and independently: one failing does not stop
+the others. `--timeout` bounds the whole cluster (0, the default, means no
+limit); each instance's own `--timeout` still applies. Each instance's stderr is
+shown with a `[NAME]` prefix. When all instances have finished,
+`report_dir` contains:
+
+- `NAME/run-*/`: each instance's normal run directory and `report.json`;
+- `NAME.json`: the report as `pouf check` would print it;
+- `overlay.json`: the overlay snapshot (leases and per-port counters) and each
+  instance's lease, status, run directory and error.
+
+A summary table is printed. The command exits nonzero unless every instance
+passed.
+
+### Long-lived overlays: `pouf network`
+
+An overlay can also run as its own process, so separately started `pouf run` or
+`pouf check` commands can join it:
+
+```sh
+# Terminal 1: run the overlay in the foreground (Ctrl-C stops it).
+bin/pouf network up --name lab --provider ec2
+
+# Terminals 2 and 3: join it.
+bin/pouf check --network overlay:lab --instance-name web --expect-serial 'login:' web.qcow2
+bin/pouf check --network overlay:lab --instance-name db  --expect-serial 'login:' db.qcow2
+
+bin/pouf network ls          # live overlays and their attached instances
+bin/pouf network down lab    # stop the overlay
+```
+
+`network up` takes `--name`, `--provider` and an optional `--mtu`. It refuses to
+start if a live overlay already has that name. Its control socket is
+`$XDG_RUNTIME_DIR/pouf/networks/NAME/control.sock`, or
+`/tmp/pouf-UID/networks/NAME/` when `XDG_RUNTIME_DIR` is unset. Those
+directories must be owned by you with mode 0700, and on Linux the overlay also
+checks that each connecting process runs as the same user.
+
+A joining run keeps its own provider metadata service and serves it to the
+overlay over a private Unix socket. Its SSH forward (`--ssh`) listens on the
+run's own loopback address. When the run exits or crashes, its instance is
+detached and the others keep running. Stopping the overlay makes joined runs
+fail with a network error.
+
+### Overlay limits
+
+- One host only.
+- One provider per overlay.
+- No egress, security groups or route tables.
+- `--network-device ena-vfio`, `gvnic-vfio` and the Azure ARM64 TCG plugin are
+  rejected on overlays, because they still present the single-VM MAC.
+- `pouf msvm` and `pouf msvm-x64` cannot join overlays.
+- Reachability between instances is shown only by guest-side assertions such
+  as `--assert-command 'getent hosts b.pouf.internal'`. The overlay's counters
+  do not prove that a guest received a frame.
+
 ## EC2 metadata and SSH
 
 ```sh
@@ -1789,6 +1934,27 @@ parent supplied with `--output DIR`:
   version, SMBIOS fields, and reported errors when verification is selected.
 - `provisioning.log`: verification diagnostics, guest assertions, and their
   output (up to 256 KiB per stdout/stderr stream per command).
+- `assertions.jsonl`: one JSON line per `--assert-command`, with its 1-based
+  `index`, `command`, `start` time, `duration_ms`, `exit_status` (-1 plus an
+  `error` if the command did not complete), `stdout` and `stderr` (up to 256
+  KiB each), and `truncated` when output was cut.
+- `guest-diagnostics/`: collected over SSH only when a check fails after SSH
+  login succeeded. It holds `index.json` and one file per command:
+  - system: `uname`, `os-release`;
+  - cloud-init: its status, and the tails of `cloud-init.log` and
+    `cloud-init-output.log`;
+  - logs: the current boot's journal tail, `dmesg`, failed units;
+  - network: addresses, routes, neighbors, the resolver configuration,
+    `resolvectl` and sockets.
+
+  Commands run with `sudo -n` when available. Each command has a 20 s
+  limit and 256 KiB of output, and the whole bundle 90 s and 4 MiB.
+  `/run/cloud-init/instance-data.json` is never collected, because it can
+  contain user data. The cloud-init logs and the journal can still contain
+  guest secrets, so treat the directory as sensitive (mode 0700, files 0600).
+  The report adds a non-required `guest-diagnostics` check. Diagnostics never
+  change the verdict.
+- `network.pcap`: the guest port's Ethernet frames, with `--capture-network`.
 - `report.json`: validation scope, required checks, coverage gaps, machine
   identity, SSH host-key fingerprint, launch arguments, QEMU version, input
   digest, firmware input digests (`firmware_inputs`), and network
@@ -1798,7 +1964,11 @@ Metadata traces omit tokens, query strings, headers, and response bodies.
 Network counters record frames, DHCP offers/ACKs sent, DNS queries, and metadata
 requests, with separate Azure WireServer request and fabric-health counters.
 `unroutable_guest_replies` counts DNS or DHCP replies dropped because the guest
-used an address outside the private subnet.
+used an address outside the private subnet. On an overlay the network section
+also has `mode: "overlay"`, `overlay`, `instance_name`,
+`spoofed_frames_dropped` and `unroutable_frames_dropped`. With
+`--capture-network` it adds `capture_frames`, `capture_bytes`,
+`capture_dropped` and `capture_error`.
 Starting network services does not establish guest connectivity;
 assertions and request evidence must be interpreted separately.
 
@@ -1868,6 +2038,39 @@ cover DHCP negotiation and rejection, UDP/TCP DNS, IMDSv2 and token isolation,
 SSH forwarding, denied host/external connections, malformed frame lengths,
 and cancellation/listener cleanup. The image test exercises `qemu-img` and
 overlay writes when installed.
+
+Overlay unit tests drive synthetic guests without QEMU. They cover:
+- the overlay router: leases, per-provider ARP behavior, isolation between
+  instances, port security, and per-instance metadata and DNS;
+- `pouf cluster` spec handling and the overall verdict;
+- the `pouf network` daemon: lifecycle, joining, frame and metadata relay,
+  SSH, and detach on exit.
+
+The two-guest guest test boots two copies of one cloud-init image on one EC2
+overlay. Each guest must read its own IMDSv2 instance ID, then resolve,
+connect to (TCP port 22) and ping its peer by name:
+
+```sh
+POUF_INTEGRATION=1 \
+POUF_CLOUD_INIT_IMAGE=/path/to/genericcloud.qcow2 \
+POUF_CLOUD_INIT_USER=debian \
+go test -v -timeout 15m ./internal/qemu -run TestOverlayTwoGuestsIntegration
+```
+
+It uses TCG and the host's ISA by default. Set `POUF_BOOT_ARCH=amd64` or
+`arm64` for a foreign guest ISA, which allows 30 minutes. Set
+`POUF_OVERLAY_QEMU` to choose the emulator, for example
+`bazel-bin/contrib/qemu/qemu_nitro_tcg/bin/qemu-system-x86_64`. It has passed
+with Debian 12 on both ARM64 and x86-64 guests under TCG on an ARM64 host. Its
+runs enable `--capture-network`, and its user data prints the guest's network
+state to the serial console.
+
+Integration tests that use the shared artifact helper (currently the overlay
+test) keep their run directories when they fail. Set `POUF_TEST_ARTIFACTS=DIR`
+to keep them under `DIR/TEST-TIMESTAMP/` even when they pass. On failure, the
+test output names the directory and includes the tails of each run's
+`assertions.jsonl`, `provisioning.log`, `guest-diagnostics/index.json`,
+`metadata.jsonl`, `serial.log` and `qemu.log`.
 
 Native VMBus acceptance requires the custom QEMU build on a Linux/amd64 KVM
 host and a matching unchanged cloud-init image:

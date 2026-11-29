@@ -1,33 +1,24 @@
-// Package network provides a private, IPv4-only network for one VM.
+// Package network provides a private, IPv4-only network for one or more VMs.
 // It never installs host routes, opens TAP devices, or forwards guest-initiated
 // connections to host sockets. Only an explicitly requested loopback SSH listener is exposed.
+//
+// A Fabric (fabric.go) is the general form: up to MaxAttachments guests behind
+// an L2 switch. Network, created by New, is the original single-guest private
+// network and is implemented as a Fabric with exactly one attachment.
 package network
 
 import (
 	"context"
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"sync"
-	"sync/atomic"
 	"time"
 
-	"gvisor.dev/gvisor/pkg/buffer"
-	"gvisor.dev/gvisor/pkg/tcpip"
-	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
 	"gvisor.dev/gvisor/pkg/tcpip/header"
-	"gvisor.dev/gvisor/pkg/tcpip/link/channel"
-	"gvisor.dev/gvisor/pkg/tcpip/link/ethernet"
-	"gvisor.dev/gvisor/pkg/tcpip/network/arp"
-	"gvisor.dev/gvisor/pkg/tcpip/network/ipv4"
 	"gvisor.dev/gvisor/pkg/tcpip/stack"
-	"gvisor.dev/gvisor/pkg/tcpip/transport/icmp"
-	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
-	"gvisor.dev/gvisor/pkg/tcpip/transport/udp"
-	"gvisor.dev/gvisor/pkg/waiter"
 )
 
 const (
@@ -75,22 +66,28 @@ type Config struct {
 	MTU              uint16
 	ObserveARP       func(ARPEvent)
 	ObserveICMPEcho  func(ICMPEchoEvent)
+	// Capture records the guest's Ethernet frames; see AttachConfig.Capture.
+	Capture *PcapWriter
 }
 
 type Snapshot struct {
-	WireServerURL       string `json:"wire_server_url,omitempty"`
-	WireServerRequests  uint64 `json:"wire_server_requests,omitempty"`
-	HostPluginRequests  uint64 `json:"host_plugin_requests,omitempty"`
-	Mode                string `json:"mode"`
-	MTU                 uint16 `json:"mtu,omitempty"`
-	Subnet              string `json:"subnet,omitempty"`
-	GuestIP             string `json:"guest_ip,omitempty"`
-	GuestMAC            string `json:"guest_mac,omitempty"`
-	Gateway             string `json:"gateway,omitempty"`
-	DNS                 string `json:"dns,omitempty"`
-	MetadataURL         string `json:"metadata_url,omitempty"`
-	SSHAddress          string `json:"ssh_address,omitempty"`
-	Egress              string `json:"egress"`
+	WireServerURL      string `json:"wire_server_url,omitempty"`
+	WireServerRequests uint64 `json:"wire_server_requests,omitempty"`
+	HostPluginRequests uint64 `json:"host_plugin_requests,omitempty"`
+	Mode               string `json:"mode"`
+	MTU                uint16 `json:"mtu,omitempty"`
+	Subnet             string `json:"subnet,omitempty"`
+	GuestIP            string `json:"guest_ip,omitempty"`
+	GuestMAC           string `json:"guest_mac,omitempty"`
+	Gateway            string `json:"gateway,omitempty"`
+	DNS                string `json:"dns,omitempty"`
+	MetadataURL        string `json:"metadata_url,omitempty"`
+	SSHAddress         string `json:"ssh_address,omitempty"`
+	Egress             string `json:"egress"`
+	// Overlay and InstanceName identify an overlay attachment; they are empty
+	// for the one-guest private network.
+	Overlay             string `json:"overlay,omitempty"`
+	InstanceName        string `json:"instance_name,omitempty"`
 	FramesReceived      uint64 `json:"frames_received"`
 	FramesSent          uint64 `json:"frames_sent"`
 	JumboFramesReceived uint64 `json:"jumbo_frames_received,omitempty"`
@@ -103,53 +100,43 @@ type Snapshot struct {
 	// broadcast instead of unicast because the guest-supplied address lies
 	// outside the private subnet's unicast hosts.
 	UnroutableGuestReplies uint64 `json:"unroutable_guest_replies,omitempty"`
+	// SpoofedFramesDropped counts frames from this attachment's port that
+	// failed port security (foreign source MAC or IPv4/ARP sender address).
+	SpoofedFramesDropped uint64 `json:"spoofed_frames_dropped,omitempty"`
+	// UnroutableFramesDropped counts IPv4 frames from this port that the
+	// fabric could not route (unleased destination or unexpected MAC).
+	UnroutableFramesDropped uint64 `json:"unroutable_frames_dropped,omitempty"`
+	// Capture* describe the opt-in packet capture of this port: frames and
+	// file bytes written, frames dropped after the byte cap, and the first
+	// write error (which disables capture).
+	CaptureFrames  uint64 `json:"capture_frames,omitempty"`
+	CaptureBytes   uint64 `json:"capture_bytes,omitempty"`
+	CaptureDropped uint64 `json:"capture_dropped,omitempty"`
+	CaptureError   string `json:"capture_error,omitempty"`
 }
 
-// Network owns the netstack, listeners, accepted streams, and their goroutines.
+// Network is the single-guest private network: a Fabric with one attachment at
+// slot 0 (GuestIP/GuestMAC). The embedded-looking fields below exist so that
+// the original package-internal surface keeps working; all behavior lives in
+// the fabric and its attachment.
 type Network struct {
-	ctx            context.Context
-	cancel         context.CancelFunc
-	stack          *stack.Stack
-	link           *channel.Endpoint
-	config         Config
-	info           Snapshot
-	listener       net.Listener
-	http           *http.Server
-	metadataTCP    net.Listener
-	wireTCP        net.Listener
-	hostPluginTCP  net.Listener
-	dhcp           *gonet.UDPConn
-	dnsUDP         *gonet.UDPConn
-	dnsTCP         net.Listener
-	providerDNSUDP *gonet.UDPConn
-	providerDNSTCP net.Listener
-	ssh            net.Listener
+	ctx    context.Context
+	config Config
+	stack  *stack.Stack
+	fabric *Fabric
+	att    *Attachment
 
-	mu           sync.Mutex
-	conns        map[net.Conn]struct{}
-	closing      bool
-	joinOnce     sync.Once
-	closeOnce    sync.Once
-	wg           sync.WaitGroup
-	stopContext  func() bool
+	// errors and firstErrorAt serve only a Network without an attachment.
 	errors       chan error
 	errorMu      sync.Mutex
 	firstErrorAt time.Time
-
-	received           atomic.Uint64
-	sent               atomic.Uint64
-	jumboReceived      atomic.Uint64
-	jumboSent          atomic.Uint64
-	offers             atomic.Uint64
-	acks               atomic.Uint64
-	queries            atomic.Uint64
-	metadata           atomic.Uint64
-	wireRequests       atomic.Uint64
-	hostPluginRequests atomic.Uint64
-	unroutable         atomic.Uint64
 }
 
-func New(ctx context.Context, cfg Config) (_ *Network, err error) {
+// New creates the legacy single-guest network. Unlike an overlay attachment,
+// the guest on this path is not subject to IPv4/ARP source checks, the
+// guest's stream ending cancels the whole network, and any HTTP or DNS client
+// address is attributed to the one guest.
+func New(ctx context.Context, cfg Config) (*Network, error) {
 	if cfg.MTU == 0 {
 		cfg.MTU = MTU
 	}
@@ -165,238 +152,82 @@ func New(ctx context.Context, cfg Config) (_ *Network, err error) {
 	if cfg.HostPlugin != nil && cfg.WireServer == nil {
 		return nil, fmt.Errorf("host plugin requires Azure WireServer")
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	mac, _ := net.ParseMAC(GatewayMAC)
-	link := channel.New(256, uint32(cfg.MTU)+header.EthernetMinimumSize, tcpip.LinkAddress(mac))
-	s := stack.New(stack.Options{
-		NetworkProtocols:   []stack.NetworkProtocolFactory{ipv4.NewProtocol, arp.NewProtocol},
-		TransportProtocols: []stack.TransportProtocolFactory{tcp.NewProtocol, udp.NewProtocol, icmp.NewProtocol4},
-	})
-	n := &Network{
-		ctx: ctx, cancel: cancel, stack: s, link: link, config: cfg,
-		conns: make(map[net.Conn]struct{}), errors: make(chan error, 1),
-		info: Snapshot{MTU: cfg.MTU, Mode: "isolated", Subnet: Subnet, GuestIP: GuestIP, GuestMAC: GuestMAC, Gateway: GatewayIP, DNS: GatewayIP, Egress: "denied"},
-	}
-	defer func() {
-		if err != nil {
-			n.Close()
-		}
-	}()
-	if tcpErr := s.CreateNIC(1, ethernet.New(link)); tcpErr != nil {
-		return nil, fmt.Errorf("create virtual NIC: %s", tcpErr)
-	}
-	if err = addAddress(s, GatewayIP, 24); err != nil {
-		return nil, err
-	}
-	if cfg.Metadata != nil && cfg.MetadataProvider == "gce" {
-		n.info.DNS = MetadataIP
-	} else if cfg.WireServer != nil {
-		n.info.DNS = WireServerIP
-	}
-	if cfg.MetadataProvider == "ec2" {
-		if err = addAddress(s, EC2DNSIP, 32); err != nil {
-			return nil, err
-		}
-	}
-	if cfg.Metadata != nil {
-		if err = addAddress(s, MetadataIP, 32); err != nil {
-			return nil, err
-		}
-		n.info.MetadataURL = "http://" + MetadataIP
-	}
-	if cfg.WireServer != nil {
-		if err = addAddress(s, WireServerIP, 32); err != nil {
-			return nil, err
-		}
-		n.info.WireServerURL = "http://" + WireServerIP
-	}
-	subnet := tcpip.AddressWithPrefix{Address: address("10.0.2.0"), PrefixLen: 24}.Subnet()
-	s.SetRouteTable([]tcpip.Route{
-		{Destination: subnet, NIC: 1},
-		{Destination: tcpip.AddressWithPrefix{Address: address("255.255.255.255"), PrefixLen: 32}.Subnet(), NIC: 1},
-	})
-	// There is no forwarding/NAT handler, promiscuous mode, or default route.
-	// Packets to anything except the explicitly assigned local addresses stop here.
-	n.dhcp, err = listenUDP(s, "", 67, true)
+	f, err := newFabric(ctx, FabricConfig{
+		Provider: cfg.MetadataProvider, MTU: cfg.MTU,
+		Metadata: cfg.Metadata != nil, WireServer: cfg.WireServer != nil, HostPlugin: cfg.HostPlugin != nil,
+	}, true)
 	if err != nil {
 		return nil, err
 	}
-	n.dnsUDP, err = listenUDP(s, GatewayIP, 53, false)
+	att, err := f.attach(AttachConfig{
+		SocketPath: cfg.SocketPath, Metadata: cfg.Metadata, WireServer: cfg.WireServer, HostPlugin: cfg.HostPlugin,
+		SSH: cfg.SSH, SSHPort: cfg.SSHPort, ObserveARP: cfg.ObserveARP, ObserveICMPEcho: cfg.ObserveICMPEcho, Capture: cfg.Capture,
+	}, true)
 	if err != nil {
+		f.Close()
 		return nil, err
 	}
-	n.dnsTCP, err = n.listen(GatewayIP, 53)
-	if err != nil {
-		return nil, err
-	}
-	providerDNS := n.info.DNS
-	if cfg.MetadataProvider == "ec2" {
-		providerDNS = EC2DNSIP
-	}
-	if providerDNS != GatewayIP {
-		n.providerDNSUDP, err = listenUDP(s, providerDNS, 53, false)
-		if err != nil {
-			return nil, err
-		}
-		n.providerDNSTCP, err = n.listen(providerDNS, 53)
-		if err != nil {
-			return nil, err
-		}
-	}
-	if cfg.Metadata != nil {
-		ln, listenErr := n.listen(MetadataIP, 80)
-		if listenErr != nil {
-			return nil, listenErr
-		}
-		n.http = &http.Server{
-			BaseContext: func(net.Listener) context.Context { return n.ctx },
-			Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if local, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok && cfg.WireServer != nil {
-					host, port, _ := net.SplitHostPort(local.String())
-					if host == WireServerIP {
-						if port == "32526" && cfg.HostPlugin != nil {
-							n.hostPluginRequests.Add(1)
-							cfg.HostPlugin.ServeHTTP(w, r)
-							return
-						}
-						n.wireRequests.Add(1)
-						cfg.WireServer.ServeHTTP(w, r)
-						return
-					}
-				}
-				n.metadata.Add(1)
-				cfg.Metadata.ServeHTTP(w, r)
-			}),
-			// New is reported in Serve's accept loop before its worker starts.
-			// Counting connections keeps Close from returning before active handlers
-			// finish writing their request traces, including on cancellation.
-			ConnState: func(_ net.Conn, state http.ConnState) {
-				switch state {
-				case http.StateNew:
-					n.wg.Add(1)
-				case http.StateClosed, http.StateHijacked:
-					n.wg.Done()
-				}
-			},
-			ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
-			WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 * 1024,
-		}
-		n.metadataTCP = ln
-		if cfg.WireServer != nil {
-			wire, wireErr := n.listen(WireServerIP, 80)
-			if wireErr != nil {
-				return nil, wireErr
-			}
-			n.wireTCP = wire
-			n.goRun(func() {
-				if err := n.http.Serve(wire); err != nil && !errors.Is(err, http.ErrServerClosed) {
-					n.fail(err)
-				}
-			})
-			if cfg.HostPlugin != nil {
-				plugin, pluginErr := n.listen(WireServerIP, HostPluginPort)
-				if pluginErr != nil {
-					return nil, pluginErr
-				}
-				n.hostPluginTCP = plugin
-				n.goRun(func() {
-					if err := n.http.Serve(plugin); err != nil && !errors.Is(err, http.ErrServerClosed) {
-						n.fail(err)
-					}
-				})
-			}
-		}
-		n.goRun(func() {
-			if serveErr := n.http.Serve(ln); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
-				n.fail(serveErr)
-			}
-		})
-	}
-	if cfg.SSH {
-		n.ssh, err = net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", cfg.SSHPort))
-		if err != nil {
-			return nil, fmt.Errorf("SSH forwarding: %w", err)
-		}
-		n.info.SSHAddress = n.ssh.Addr().String()
-		n.goRun(n.serveSSH)
-	}
-	if cfg.SocketPath != "" {
-		n.listener, err = net.Listen("unix", cfg.SocketPath)
-		if err != nil {
-			return nil, fmt.Errorf("network socket: %w", err)
-		}
-		n.goRun(func() {
-			conn, acceptErr := n.listener.Accept()
-			if acceptErr != nil {
-				if n.ctx.Err() == nil {
-					n.fail(acceptErr)
-				}
-				return
-			}
-			_ = n.listener.Close() // One guest only.
-			n.serveConn(conn)
-		})
-	}
-	n.goRun(n.serveDHCP)
-	n.goRun(func() { n.serveDNSUDP(n.dnsUDP) })
-	n.goRun(func() { n.serveDNSTCP(n.dnsTCP) })
-	if n.providerDNSUDP != nil {
-		n.goRun(func() { n.serveDNSUDP(n.providerDNSUDP) })
-		n.goRun(func() { n.serveDNSTCP(n.providerDNSTCP) })
-	}
-	// Cancellation closes blocking I/O. Close additionally joins every worker.
-	n.stopContext = context.AfterFunc(ctx, n.closeResources)
-	return n, nil
+	return &Network{ctx: f.ctx, config: cfg, stack: f.stack, fabric: f, att: att}, nil
 }
 
-func address(ip string) tcpip.Address { return tcpip.AddrFrom4Slice(net.ParseIP(ip).To4()) }
+func (n *Network) Snapshot() Snapshot { return n.att.Snapshot() }
 
-func addAddress(s *stack.Stack, ip string, prefix int) error {
-	err := s.AddProtocolAddress(1, tcpip.ProtocolAddress{
-		Protocol: ipv4.ProtocolNumber, AddressWithPrefix: tcpip.AddressWithPrefix{Address: address(ip), PrefixLen: prefix},
-	}, stack.AddressProperties{})
-	if err != nil {
-		return fmt.Errorf("assign %s: %s", ip, err)
+// IP and MAC return the guest's lease, the fixed GuestIP and GuestMAC.
+func (n *Network) IP() string  { return n.att.IP() }
+func (n *Network) MAC() string { return n.att.MAC() }
+
+func (n *Network) Errors() <-chan error {
+	if n.att != nil {
+		return n.att.errors
 	}
-	return nil
+	return n.errors
 }
 
-func listenUDP(s *stack.Stack, ip string, port uint16, broadcast bool) (*gonet.UDPConn, error) {
-	var q waiter.Queue
-	ep, err := s.NewEndpoint(udp.ProtocolNumber, ipv4.ProtocolNumber, &q)
-	if err != nil {
-		return nil, fmt.Errorf("UDP endpoint: %s", err)
+// FirstErrorTime records when the first error was reported, with its monotonic
+// clock component, so an owner can distinguish a guest failure from an EOF
+// observed after an intentional VM stop. It is zero if no error was reported.
+func (n *Network) FirstErrorTime() time.Time {
+	if n.att != nil {
+		return n.att.FirstErrorTime()
 	}
-	ep.SocketOptions().SetBroadcast(broadcast)
-	addr := tcpip.FullAddress{NIC: 1, Port: port}
-	if ip != "" {
-		addr.Addr = address(ip)
-	}
-	if err := ep.Bind(addr); err != nil {
-		ep.Close()
-		return nil, fmt.Errorf("UDP bind: %s", err)
-	}
-	return gonet.NewUDPConn(&q, ep), nil
+	n.errorMu.Lock()
+	defer n.errorMu.Unlock()
+	return n.firstErrorAt
 }
 
-func (n *Network) listen(ip string, port uint16) (net.Listener, error) {
-	return gonet.ListenTCP(n.stack, tcpip.FullAddress{NIC: 1, Addr: address(ip), Port: port}, ipv4.ProtocolNumber)
+func (n *Network) fail(err error) {
+	if n.att != nil {
+		n.att.fail(err)
+		return
+	}
+	if n.ctx.Err() == nil {
+		n.errorMu.Lock()
+		defer n.errorMu.Unlock()
+		observed := time.Now()
+		select {
+		case n.errors <- err:
+			if n.firstErrorAt.IsZero() {
+				n.firstErrorAt = observed
+			}
+		default:
+		}
+	}
 }
 
-func (n *Network) Snapshot() Snapshot {
-	s := n.info
-	s.FramesReceived = n.received.Load()
-	s.FramesSent = n.sent.Load()
-	s.JumboFramesReceived = n.jumboReceived.Load()
-	s.JumboFramesSent = n.jumboSent.Load()
-	s.DHCPOffers = n.offers.Load()
-	s.DHCPACKs = n.acks.Load()
-	s.DNSQueries = n.queries.Load()
-	s.MetadataRequests = n.metadata.Load()
-	s.WireServerRequests = n.wireRequests.Load()
-	s.HostPluginRequests = n.hostPluginRequests.Load()
-	s.UnroutableGuestReplies = n.unroutable.Load()
-	return s
+func (n *Network) goRun(fn func()) { n.fabric.goRun(fn) }
+
+func (n *Network) Close() {
+	if n.fabric != nil {
+		n.fabric.Close()
+	}
+}
+
+// serveConn serves one guest stream on the network's only attachment.
+func (n *Network) serveConn(conn net.Conn) { n.att.serveConn(conn) }
+
+// DialGuestSSH opens SSH directly on the private stack without a host listener.
+func (n *Network) DialGuestSSH(ctx context.Context) (net.Conn, error) {
+	return n.att.DialGuestSSH(ctx)
 }
 
 // guestReplyRoutable reports whether a reply to a guest-supplied source
@@ -413,186 +244,6 @@ func guestReplyRoutable(ip net.IP) bool {
 		last[i] = subnet.IP[i] | ^subnet.Mask[i]
 	}
 	return !ip4.Equal(subnet.IP) && !ip4.Equal(last) && !ip4.Equal(net.ParseIP(GatewayIP))
-}
-
-func (n *Network) Errors() <-chan error { return n.errors }
-
-// FirstErrorTime records when the first error was reported, with its monotonic
-// clock component, so an owner can distinguish a guest failure from an EOF
-// observed after an intentional VM stop. It is zero if no error was reported.
-func (n *Network) FirstErrorTime() time.Time {
-	n.errorMu.Lock()
-	defer n.errorMu.Unlock()
-	return n.firstErrorAt
-}
-
-func (n *Network) fail(err error) {
-	if n.ctx.Err() == nil {
-		n.errorMu.Lock()
-		defer n.errorMu.Unlock()
-		observed := time.Now()
-		select {
-		case n.errors <- err:
-			if n.firstErrorAt.IsZero() {
-				n.firstErrorAt = observed
-			}
-		default:
-		}
-	}
-}
-
-func (n *Network) goRun(fn func()) { n.wg.Add(1); go func() { defer n.wg.Done(); fn() }() }
-
-func (n *Network) track(c net.Conn) bool {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	if n.closing {
-		_ = c.Close()
-		return false
-	}
-	n.conns[c] = struct{}{}
-	return true
-}
-
-func (n *Network) untrack(c net.Conn) {
-	_ = c.Close()
-	n.mu.Lock()
-	delete(n.conns, c)
-	n.mu.Unlock()
-}
-
-func (n *Network) closeResources() {
-	n.closeOnce.Do(func() {
-		n.cancel()
-		n.mu.Lock()
-		n.closing = true
-		for conn := range n.conns {
-			_ = conn.Close()
-		}
-		n.mu.Unlock()
-		if n.listener != nil {
-			_ = n.listener.Close()
-		}
-		if n.ssh != nil {
-			_ = n.ssh.Close()
-		}
-		if n.http != nil {
-			_ = n.http.Close()
-		}
-		if n.metadataTCP != nil {
-			_ = n.metadataTCP.Close()
-		}
-		if n.wireTCP != nil {
-			_ = n.wireTCP.Close()
-		}
-		if n.hostPluginTCP != nil {
-			_ = n.hostPluginTCP.Close()
-		}
-		if n.dhcp != nil {
-			_ = n.dhcp.Close()
-		}
-		if n.dnsUDP != nil {
-			_ = n.dnsUDP.Close()
-		}
-		if n.dnsTCP != nil {
-			_ = n.dnsTCP.Close()
-		}
-		if n.providerDNSUDP != nil {
-			_ = n.providerDNSUDP.Close()
-		}
-		if n.providerDNSTCP != nil {
-			_ = n.providerDNSTCP.Close()
-		}
-		n.stack.Close()
-		n.link.Close()
-	})
-}
-
-func (n *Network) Close() {
-	n.closeResources()
-	n.joinOnce.Do(func() {
-		if n.stopContext != nil {
-			n.stopContext()
-		}
-		n.wg.Wait()
-		n.stack.Wait()
-	})
-}
-
-// serveConn uses QEMU's stream netdev framing: a 32-bit big-endian length
-// followed by one Ethernet frame. All Ethernet parsing stays in netstack.
-func (n *Network) serveConn(conn net.Conn) {
-	if !n.track(conn) {
-		return
-	}
-	defer n.untrack(conn)
-	outputDone := make(chan struct{})
-	go func() {
-		defer close(outputDone)
-		for {
-			pkt := n.link.ReadContext(n.ctx)
-			if pkt == nil {
-				return
-			}
-			view := pkt.ToView()
-			pkt.DecRef()
-			data := view.AsSlice()
-			jumbo := len(data) > 1522
-			err := writeFrame(conn, data)
-			if err == nil && n.config.ObserveARP != nil {
-				if event, ok := parseARP(data, true); ok {
-					n.config.ObserveARP(event)
-				}
-			}
-			if err == nil && n.config.ObserveICMPEcho != nil {
-				if event, ok := parseICMPEcho(data, true); ok {
-					n.config.ObserveICMPEcho(event)
-				}
-			}
-			view.Release()
-			if err != nil {
-				n.fail(fmt.Errorf("write guest network stream: %w", err))
-				_ = conn.Close()
-				return
-			}
-			n.sent.Add(1)
-			if jumbo {
-				n.jumboSent.Add(1)
-			}
-		}
-	}()
-	// Closing the socket unblocks the output pump even if QEMU stops reading.
-	// A per-connection context also stops the pump on ordinary guest shutdown.
-	defer func() { _ = conn.Close(); n.cancel(); <-outputDone }()
-	for {
-		frame, err := readFrame(conn)
-		if err != nil {
-			if n.ctx.Err() == nil {
-				n.fail(fmt.Errorf("guest network stream: %w", err))
-			}
-			return
-		}
-		if len(frame) < header.EthernetMinimumSize {
-			continue
-		}
-		if n.config.ObserveARP != nil {
-			if event, ok := parseARP(frame, false); ok {
-				n.config.ObserveARP(event)
-			}
-		}
-		if n.config.ObserveICMPEcho != nil {
-			if event, ok := parseICMPEcho(frame, false); ok {
-				n.config.ObserveICMPEcho(event)
-			}
-		}
-		n.received.Add(1)
-		if len(frame) > 1522 {
-			n.jumboReceived.Add(1)
-		}
-		pkt := stack.NewPacketBuffer(stack.PacketBufferOptions{Payload: buffer.MakeWithData(frame)})
-		n.link.InjectInbound(0, pkt)
-		pkt.DecRef()
-	}
 }
 
 // parseARP accepts only Ethernet/IPv4 ARP packets with the standard address
@@ -678,42 +329,4 @@ func writeAll(w io.Writer, p []byte) error {
 		p = p[n:]
 	}
 	return nil
-}
-
-func (n *Network) serveSSH() {
-	for {
-		conn, err := n.ssh.Accept()
-		if err != nil {
-			if n.ctx.Err() == nil {
-				n.fail(err)
-			}
-			return
-		}
-		if !n.track(conn) {
-			continue
-		}
-		n.goRun(func() {
-			defer n.untrack(conn)
-			ctx, cancel := context.WithTimeout(n.ctx, 5*time.Second)
-			guest, err := gonet.DialContextTCP(ctx, n.stack, tcpip.FullAddress{NIC: 1, Addr: address(GuestIP), Port: 22}, ipv4.ProtocolNumber)
-			cancel()
-			if err != nil {
-				return
-			}
-			if !n.track(guest) {
-				return
-			}
-			defer n.untrack(guest)
-			copied := make(chan struct{})
-			go func() { _, _ = io.Copy(guest, conn); _ = guest.Close(); close(copied) }()
-			_, _ = io.Copy(conn, guest)
-			_ = conn.Close()
-			<-copied
-		})
-	}
-}
-
-// DialGuestSSH opens SSH directly on the private stack without a host listener.
-func (n *Network) DialGuestSSH(ctx context.Context) (net.Conn, error) {
-	return gonet.DialContextTCP(ctx, n.stack, tcpip.FullAddress{NIC: 1, Addr: address(GuestIP), Port: 22}, ipv4.ProtocolNumber)
 }

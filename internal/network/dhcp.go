@@ -8,13 +8,13 @@ import (
 	"github.com/insomniacslk/dhcp/dhcpv4"
 )
 
-func (n *Network) serveDHCP() {
+func (f *Fabric) serveDHCP() {
 	buf := make([]byte, 4096)
 	for {
-		size, peer, err := n.dhcp.ReadFrom(buf)
+		size, peer, err := f.dhcp.ReadFrom(buf)
 		if err != nil {
-			if n.ctx.Err() == nil {
-				n.fail(err)
+			if f.ctx.Err() == nil {
+				f.fail(err)
 			}
 			return
 		}
@@ -26,29 +26,35 @@ func (n *Network) serveDHCP() {
 		if err != nil {
 			continue
 		}
-		reply := dhcpReplyProfileMTUWithDNS(request, n.config.Metadata != nil, n.config.MetadataProvider, n.config.MTU, n.info.DNS)
+		// The lease is the fixed address of the attachment owning the client
+		// MAC; any other MAC gets no reply.
+		att := f.attachmentByMAC(request.ClientHWAddr)
+		if att == nil {
+			continue
+		}
+		reply := dhcpReplyFor(request, att.mac, att.ip, f.cfg.Metadata, f.cfg.Provider, f.cfg.MTU, f.dns)
 		if reply == nil {
 			continue
 		}
 		// Unicast only to the fixed lease. Any other guest-supplied ciaddr may
 		// be unroutable on the private network, so the reply is broadcast.
 		target := &net.UDPAddr{IP: net.IPv4bcast, Port: 68}
-		if request.ClientIPAddr.Equal(net.ParseIP(GuestIP)) && reply.MessageType() != dhcpv4.MessageTypeNak {
+		if request.ClientIPAddr.Equal(att.ip) && reply.MessageType() != dhcpv4.MessageTypeNak {
 			target.IP = request.ClientIPAddr
 		} else if !request.ClientIPAddr.IsUnspecified() && reply.MessageType() != dhcpv4.MessageTypeNak {
-			n.unroutable.Add(1)
+			att.unroutable.Add(1)
 		}
-		if _, err := n.dhcp.WriteTo(reply.ToBytes(), target); err != nil {
-			if n.ctx.Err() == nil {
-				n.fail(err)
+		if _, err := f.dhcp.WriteTo(reply.ToBytes(), target); err != nil {
+			if f.ctx.Err() == nil {
+				f.fail(err)
 			}
 			continue
 		}
 		switch reply.MessageType() {
 		case dhcpv4.MessageTypeOffer:
-			n.offers.Add(1)
+			att.offers.Add(1)
 		case dhcpv4.MessageTypeAck:
-			n.acks.Add(1)
+			att.acks.Add(1)
 		}
 	}
 }
@@ -71,6 +77,12 @@ func dhcpReplyProfileMTU(request *dhcpv4.DHCPv4, metadata bool, provider string,
 
 func dhcpReplyProfileMTUWithDNS(request *dhcpv4.DHCPv4, metadata bool, provider string, mtu uint16, dns string) *dhcpv4.DHCPv4 {
 	mac, _ := net.ParseMAC(GuestMAC)
+	return dhcpReplyFor(request, mac, net.ParseIP(GuestIP), metadata, provider, mtu, dns)
+}
+
+// dhcpReplyFor answers a request from the client with the given MAC, leasing
+// it the fixed address leaseIP.
+func dhcpReplyFor(request *dhcpv4.DHCPv4, mac net.HardwareAddr, leaseIP net.IP, metadata bool, provider string, mtu uint16, dns string) *dhcpv4.DHCPv4 {
 	if request.OpCode != dhcpv4.OpcodeBootRequest || !bytes.Equal(request.ClientHWAddr, mac) || !request.GatewayIPAddr.IsUnspecified() {
 		return nil
 	}
@@ -92,7 +104,7 @@ func dhcpReplyProfileMTUWithDNS(request *dhcpv4.DHCPv4, metadata bool, provider 
 		if wanted == nil && !request.ClientIPAddr.IsUnspecified() {
 			wanted = request.ClientIPAddr
 		}
-		if wanted != nil && !wanted.Equal(net.ParseIP(GuestIP)) {
+		if wanted != nil && !wanted.Equal(leaseIP) {
 			reply.UpdateOption(dhcpv4.OptMessageType(dhcpv4.MessageTypeNak))
 			return reply
 		}
@@ -102,7 +114,7 @@ func dhcpReplyProfileMTUWithDNS(request *dhcpv4.DHCPv4, metadata bool, provider 
 		return nil
 	}
 	if request.MessageType() != dhcpv4.MessageTypeInform {
-		reply.YourIPAddr = net.ParseIP(GuestIP)
+		reply.YourIPAddr = leaseIP
 		reply.UpdateOption(dhcpv4.OptIPAddressLeaseTime(time.Hour))
 	}
 	reply.UpdateOption(dhcpv4.OptSubnetMask(net.CIDRMask(24, 32)))

@@ -3,6 +3,7 @@
 * [README.md](./README.md) ... usage, CLI options, per-provider verification recipes, reports, and integration-test commands.
 * [docs/BUILD.md](./docs/BUILD.md) ... Bazel QEMU, plugin, firmware, and bundle targets.
 * [docs/VMBUS.md](./docs/VMBUS.md) ... VMBus emulation design, implemented core, and remaining work.
+* [docs/OVERLAY.md](./docs/OVERLAY.md) ... overlay network (multi-VM emulated VPC) design: fabric, router rules, runner attachment, `pouf cluster` and `pouf network`.
 * Component guides: [cmd/pouf-msvm/README.md](./cmd/pouf-msvm/README.md), [contrib/msvm/README.md](./contrib/msvm/README.md), [contrib/qemu/README.md](./contrib/qemu/README.md), [contrib/qemu/tcg/README.md](./contrib/qemu/tcg/README.md).
 
 # Documents for coding agents

@@ -163,3 +163,33 @@ func TestBlockDeviceMapping(t *testing.T) {
 		}
 	}
 }
+
+// The per-MAC network metadata must follow the guest NIC: cloud-init matches
+// network/interfaces/macs/<mac>/ against the interface it configures.
+func TestMetadataNetworkInterfaceFollowsMAC(t *testing.T) {
+	s, err := New(Config{PrivateIP: "10.0.2.16", MAC: "52:54:00:12:34:57"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{
+		"/latest/meta-data/mac": "52:54:00:12:34:57",
+		"/latest/meta-data/network/interfaces/macs/52:54:00:12:34:57/mac":         "52:54:00:12:34:57",
+		"/latest/meta-data/network/interfaces/macs/52:54:00:12:34:57/local-ipv4s": "10.0.2.16",
+	} {
+		if got := request(s, "GET", path, ""); got.Code != 200 || got.Body.String() != want {
+			t.Errorf("%s: %d %q, want %q", path, got.Code, got.Body.String(), want)
+		}
+	}
+	if got := request(s, "GET", "/latest/meta-data/network/interfaces/macs/", ""); got.Code != 200 || got.Body.String() != "52:54:00:12:34:57/" {
+		t.Errorf("MAC listing: %d %q", got.Code, got.Body.String())
+	}
+	if got := request(s, "GET", "/latest/meta-data/network/interfaces/macs/52:54:00:12:34:56/mac", ""); got.Code != 404 {
+		t.Errorf("one-guest MAC still served: %d", got.Code)
+	}
+	if _, err := New(Config{MAC: "not-a-mac"}, nil); err == nil {
+		t.Error("accepted an invalid MAC")
+	}
+	if _, err := New(Config{MAC: "00:00:00:00:fe:80:00:00:00:00:00:00:00:00:00:00:00:00:00:00"}, nil); err == nil {
+		t.Error("accepted a 20-byte MAC")
+	}
+}
