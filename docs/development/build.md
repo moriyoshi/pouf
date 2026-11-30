@@ -72,7 +72,7 @@ bazel-bin/cmd/pouf-msvm/pouf-msvm_/pouf-msvm \
 The runner verifies the digest again and applies the explicitly selected
 compatibility transformation to a private in-memory copy. The extracted file
 is unchanged. This remains an experimental Linux/ARM64 KVM path; it does not
-enable x86 TCG VMBus. See the [runner documentation](../cmd/pouf-msvm/README.md)
+enable x86 TCG VMBus. See the [runner documentation](../../cmd/pouf-msvm/README.md)
 for the exact release and compatibility limits. When network access is
 unavailable, `--distdir` can point to a directory containing the exact archive
 under its published filename.
@@ -142,7 +142,7 @@ bin/pouf check \
 
 PATH also selects the bundled `qemu-img`. Azure still requires `xorriso`.
 The heartbeat runner scope continues to use virtio disks/networking; StorVSP
-has a separate [secondary-disk bring-up procedure](../contrib/qemu/README.md#synthetic-storage-bring-up).
+has a separate [secondary-disk bring-up procedure](../../contrib/qemu/README.md#synthetic-storage-bring-up).
 Neither this build target nor the startup smoke check establishes native
 `hv_utils`/`hv_storvsc` acceptance.
 
@@ -194,7 +194,7 @@ fixture at I/O port `0x3000`; it does not offer a VMBus device. The build checks
 that production VMBus device types are absent. Its manifest records CPU and
 SynIC probe results separately from unmodified guest-driver acceptance.
 
-See [the supported subset and evidence](../contrib/qemu/tcg/README.md). Its output is
+See [the supported subset and evidence](../../contrib/qemu/tcg/README.md). Its output is
 in `bazel-bin/contrib/qemu/qemu_hyperv_tcg`. It does not enable the existing
 runner's VMBus scope under TCG or validate unmodified Linux Hyper-V drivers.
 When using extracted binutils in an isolated SDK, pass its library path with
@@ -258,7 +258,7 @@ excluded from remote execution and remote caching.
 For a QEMU version upgrade, update the tarball pin and installer VMBus pins
 together, recheck the C API, rebuild both targets, then repeat native guest
 acceptance. Manual source-tree installation remains available in the
-[bridge guide](../contrib/qemu/README.md).
+[bridge guide](../../contrib/qemu/README.md).
 
 ## Validation recorded during implementation
 

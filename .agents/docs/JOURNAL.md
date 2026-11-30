@@ -1436,3 +1436,24 @@ Guest checks (Debian 12 ARM64, TCG, GCE overlay 10.128.0.0/20):
 - **`cluster down`:** both instances passed with their held sessions. The ready line now comes after both "verified" lines.
 
 Gate: `go vet ./...` and `go test ./...` are clean. 17 Bazel tests pass (repro, qemu, msvmx64, hyperv/*, msvmcli, clusterspec, overlay, `cmd/pouf`, `cmd/pouf-msvm`, `cmd/pouf-e2e`).
+
+## 2026-12-01 — Documentation reorganized under docs/
+
+README.md (2653 lines) was split into a `docs/` tree, and README was rewritten from scratch with only the essentials: what pouf is and its promise, the main capabilities, requirements, a quick start (inspect, EC2/GCE/Azure provisioning checks, a v1 cluster spec and its lockfile), a table of documentation entry points, development commands, and a license summary.
+
+New layout (`docs/index.md` is the map):
+- `getting-started.md`.
+- `usage/`: running, configuration (formerly `docs/CONFIG.md`), reproducibility, reports, verification (reboot and reprovisioning across providers).
+- `providers/`: ec2, gce, azure (including the `msvm`/`msvm-x64` runners and the Azure ARM64 TCG mode).
+- `hardware/`: provider-devices, nitro-x86-experiments, vmbus (formerly `docs/VMBUS.md`).
+- `networking/`: overlays, egress, overlay-design (formerly `docs/OVERLAY.md`).
+- `testing/`: tests (every opt-in integration-test recipe), e2e (formerly `docs/E2E.md`).
+- `development/build.md` (formerly `docs/BUILD.md`) and `licensing.md`.
+
+The five existing docs were moved with `git mv`.
+
+The move was verbatim, done by a regenerable script, with two checks:
+- **Preservation:** every non-blank, non-heading line of the HEAD README and old docs was found, normalized, in the new tree. The only misses were deliberate cross-reference rewrites and split lines.
+- **Links:** 367 relative links in 49 files resolve; the new README's links resolve too.
+
+References to the old paths and README sections were updated in AGENTS.md, `.agents/docs` (not JOURNAL.md), component READMEs, Go and Starlark comments. Older JOURNAL entries keep their old links as history: `docs/BUILD.md` is now `docs/development/build.md`, `docs/OVERLAY.md` is `docs/networking/overlay-design.md`, `docs/E2E.md` is `docs/testing/e2e.md`, `docs/CONFIG.md` is `docs/usage/configuration.md`, `docs/VMBUS.md` is `docs/hardware/vmbus.md`, and README sections are mapped in `docs/index.md`.

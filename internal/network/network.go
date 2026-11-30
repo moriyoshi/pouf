@@ -122,7 +122,7 @@ type Snapshot struct {
 	CaptureDropped uint64 `json:"capture_dropped,omitempty"`
 	CaptureError   string `json:"capture_error,omitempty"`
 	// Egress* count relayed flows, denials and bytes; DNSForwarded counts
-	// queries answered by an upstream resolver. See "Egress" in docs/OVERLAY.md.
+	// queries answered by an upstream resolver. See "Egress" in docs/networking/overlay-design.md.
 	EgressTCPConnections uint64 `json:"egress_tcp_connections,omitempty"`
 	EgressUDPFlows       uint64 `json:"egress_udp_flows,omitempty"`
 	EgressDenied         uint64 `json:"egress_denied,omitempty"`

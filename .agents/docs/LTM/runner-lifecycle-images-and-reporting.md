@@ -104,7 +104,7 @@ The runner can prepare the separate EFI-only boot volume from a supported Debian
 - Guest network: `TestGuestNetworkIntegration` (`internal/qemu/guest_network_integration_test.go`); boot matrix uses `POUF_BOOT_VERIFY_NETWORK`.
 - Disk growth and reboots in the boot matrix: `POUF_BOOT_DISK_MIB`, `POUF_BOOT_ALLOW_REBOOT`, `POUF_BOOT_REQUIRE_RESIZE_REBOOT` with `TestProviderBootMatrix`.
 - Fake-QEMU lifecycle controls in `internal/msvmx64/run_integration_test.go`: `TestRunnerRejectsPluginFailureAfterSerial`, `TestRunnerStopsOnPluginFailureWithoutSerial`, `TestRunnerNetworkFailureAndNormalStop`, `TestRunnerPreservesNetworkEOFAfterLateSerial`, `TestRunnerDoesNotFinishOnSerialWithoutGuestNetwork`, `TestRunnerExpandedDiskResetMonitor`, `TestGuestResetDuringDiskGrowth`. The source entries ran these under the race detector, repeated 5-10 times. The ordinary runner's QMP exit diagnostics also have a fake-QEMU race test.
-- Guest integration tests are opt-in (`POUF_INTEGRATION=1`); see the README "Tests" section ([README](../../../README.md)).
+- Guest integration tests are opt-in (`POUF_INTEGRATION=1`); see [Tests](../../../docs/testing/tests.md).
 
 ## Pitfalls
 

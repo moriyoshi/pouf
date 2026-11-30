@@ -24,7 +24,7 @@ stuart_build -c MsvmPkg/PlatformBuild.py TOOL_CHAIN_TAG=CLANGPDB TARGET=RELEASE 
 The resulting `Build/MsvmAARCH64/RELEASE_CLANGPDB/FV/MSVM.fd` can be supplied
 to `TestKVMMSVMARM64StandardSMCCCProvisioning` with
 `POUF_TEST_MSVM_STANDARD_SMCCC_PROBE=1`. The caller must supply a suitably
-built image. See [VMBUS.md](../../docs/VMBUS.md) for the remaining test
+built image. See [docs/hardware/vmbus.md](../../docs/hardware/vmbus.md) for the remaining test
 variables and scope.
 
 The experimental frontend dispatches a bounded subset of Hyper-V calls. It does not yet provide complete hypercall authorization or general legacy
@@ -54,5 +54,5 @@ NetVSP and read-only Azure OVF media using the public-plugin TCG experiment.
 It remains a single-vCPU diagnostic with bounded idle handling, not a complete
 Azure VMM. `//:msvm_x64_tcg_bundle` adds pouf's license texts, QEMU's
 `COPYING`, `COPYING.LIB` and `LICENSE` extracted from the pinned QEMU source
-archive, and a `NOTICE` listing each component's license and source. See the [command instructions](../../README.md) and
+archive, and a `NOTICE` listing each component's license and source. See the [command instructions](../../docs/providers/azure.md#pouf-msvm-x64-x64-tcg) and
 the [Azure x64 runner notes](../../.agents/docs/LTM/azure-x64-msvm-firmware-and-runner.md) for evidence and remaining limitations.

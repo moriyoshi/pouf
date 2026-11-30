@@ -306,7 +306,7 @@ prepared disposable Debian image: its startup service performs an Azure IMDS
 request, verifies the returned VM ID and prints `POUF_AZURE_IMDS_OK` to the
 serial console. The host checks both the HTTP 200 and the guest marker after
 DHCP. Install the example
-[`azure-imds-probe.service`](../internal/hyperv/synic/testdata/azure-imds-probe.service)
+[`azure-imds-probe.service`](../../internal/hyperv/synic/testdata/azure-imds-probe.service)
 in a copy of a serial-enabled image and enable it for `network-online.target`;
 the image also needs `curl`, systemd-networkd and DHCP. Then set
 `POUF_TEST_MSVM_NETWORK=1`, `POUF_TEST_MSVM_HW_PROBE=1`,
@@ -318,14 +318,14 @@ The companion `TestKVMMSVMARM64HardwareBreakpointAzureFabric` checks a guest
 read of the WireServer goal state: the host records a successful goal-state
 request and the guest validates the returned VM ID before writing a serial
 marker. Enable the example
-[`azure-fabric-probe.service`](../internal/hyperv/synic/testdata/azure-fabric-probe.service)
+[`azure-fabric-probe.service`](../../internal/hyperv/synic/testdata/azure-fabric-probe.service)
 in the prepared image, and use the same environment with
 `POUF_TEST_MSVM_AZURE_FABRIC=1`. This uses the WireServer address and route,
 but does not establish that the guest consumed its DHCP discovery option or
 reported provisioning readiness.
 
 `TestKVMMSVMARM64HardwareBreakpointAzureReady` uses the example
-[`azure-ready-probe.service`](../internal/hyperv/synic/testdata/azure-ready-probe.service)
+[`azure-ready-probe.service`](../../internal/hyperv/synic/testdata/azure-ready-probe.service)
 to retrieve goal state, submit a matching `Ready` health report and print a
 serial marker after the accepted response. The host checks the identity-bound
 report as well as the guest marker. Enable that service in the prepared image
@@ -360,7 +360,7 @@ offers it as a separate VMBus storage controller and verifies Linux enumerates
 `POUF_TEST_MSVM_LINUX_IMAGE`; `xorriso` must be available. The stronger
 `TestKVMMSVMARM64InstrumentedAzureOVFRead` uses
 `POUF_TEST_MSVM_AZURE_OVF_READ=1` and a guest prepared with the example
-[`azure-ovf-probe.service`](../internal/hyperv/synic/testdata/azure-ovf-probe.service).
+[`azure-ovf-probe.service`](../../internal/hyperv/synic/testdata/azure-ovf-probe.service).
 That guest mounts the ISO read-only and reads `ovf-env.xml` before printing a
 serial marker. Both tests use instrumented firmware. Media change, eject,
 and complete MMC support remain open.
@@ -482,7 +482,7 @@ VMBus storage and networking, without debug breakpoints. It is enabled with
 network and KVM variables used by the provisioning test. This word-wise
 transformation can corrupt embedded data and is not safe for general firmware.
 A separate build of `mu_msvm` commit `e40f28cf73aa58eac627a107375f4e00223f0470`
-with [the source conduit patch](../contrib/msvm/legacy-smccc.patch) also passed
+with [the source conduit patch](../../contrib/msvm/legacy-smccc.patch) also passed
 the provisioning and SSH test, with no binary rewriting or debug breakpoints.
 Set `POUF_TEST_MSVM_SMCCC_SOURCE_FIRMWARE=1` when supplying that build. The
 tested build's firmware SHA-256 was
@@ -491,7 +491,7 @@ build outputs may vary. The filter set, guest privileges and all firmware and
 OS hypercalls still need a general policy, and the test frontend is not a
 production VM runner.
 
-A further source build uses [the standard SMCCC conduit patch](../contrib/msvm/standard-smccc.patch),
+A further source build uses [the standard SMCCC conduit patch](../../contrib/msvm/standard-smccc.patch),
 which adapts the firmware's ARM64 assembly inputs and fast-register outputs to
 the Hyper-V `HVC #0` register convention. Its provisioning test passed with
 the existing Hyper-V SMCCC filters, without the extra legacy-control filters,
@@ -772,7 +772,7 @@ KVM guest boot and interrupt/lifecycle validation remain pending. The runner
 now offers an explicit `--verify-vmbus-heartbeat` scope with native driver and
 fresh reply requirements; ordinary Azure provisioning retains the hardware gap.
 
-See [the build and native bring-up guide](../contrib/qemu/README.md) for the
+See [the build and native bring-up guide](../../contrib/qemu/README.md) for the
 pinned installer, build commands, QOM state property, C ABI contract and
 acceptance procedure. This is an experimental Linux/x86-64 KVM target.
 Migration/hot unplug are disabled. ARM64 KVM, macOS and Virtualization.framework
@@ -797,7 +797,9 @@ The suite covers QMP argument routing, capability rejection, unsupported hosts,
 native probe parsing, stale/duplicate/malformed schemas, wrong driver/identity,
 reopens, counter/time regression, cancellation, and VM stops before/after the
 final probe. A matching native x86 KVM acceptance test is opt-in and remains
-unrun on the current ARM64 host. See the README for its exact command.
+unrun on the current ARM64 host. See
+[Native VMBus acceptance](../testing/tests.md#native-vmbus-acceptance)
+for its exact command.
 
 ## Device and validation order
 
@@ -908,7 +910,7 @@ a guest driver or validate interrupts.
 
 The initial controller is in `internal/hyperv/storvsp`; the optional QEMU
 device and manual secondary-disk procedure are documented in
-[the native bridge guide](../contrib/qemu/README.md#synthetic-storage-bring-up).
+[the native bridge guide](../../contrib/qemu/README.md#synthetic-storage-bring-up).
 Pouf's heartbeat runner scope continues to use virtio disks and networking.
 
 ```sh
@@ -941,4 +943,4 @@ retry, repeated EOM, event bounds and reset with pending work. It also verifies
 Production VMBus device types remain excluded from this target. Routing QEMU's
 VMBus bridge and the Go heartbeat/StorVSP services through TCG is the next step.
 Unmodified Linux driver enumeration and I/O remain acceptance gates; the runner's
-native heartbeat scope still requires KVM. See [the subset and probe artifacts](../contrib/qemu/tcg/README.md).
+native heartbeat scope still requires KVM. See [the subset and probe artifacts](../../contrib/qemu/tcg/README.md).

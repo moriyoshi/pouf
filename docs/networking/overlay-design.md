@@ -10,6 +10,10 @@ Plain `pouf run`/`check` without an overlay is unchanged: the runner still
 creates a private network with exactly one guest, using the current fixed
 addresses.
 
+This is the design reference. The user guide, with `pouf cluster` and
+`pouf network` examples, is [Overlay networks](overlays.md),
+and the egress options are described in [Egress](egress.md).
+
 ## Scope
 
 - One host. Cross-host tunnels are out of scope.

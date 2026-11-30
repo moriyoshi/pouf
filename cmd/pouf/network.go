@@ -27,7 +27,7 @@ import (
 // networkBase locates the overlay runtime directories. Tests replace it.
 var networkBase = overlay.DefaultBase
 
-// networkCmd groups the overlay daemon commands; see docs/OVERLAY.md "Overlay daemon".
+// networkCmd groups the overlay daemon commands; see docs/networking/overlay-design.md "Overlay daemon".
 type networkCmd struct {
 	Up   networkUpCmd   `cmd:"" help:"Run an overlay network daemon in the foreground."`
 	Ls   networkLsCmd   `cmd:"" help:"List running overlay networks."`

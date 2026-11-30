@@ -14,7 +14,7 @@ import (
 )
 
 // EgressConfig enables policy-controlled egress for guest-initiated TCP and
-// UDP flows; see "Egress" in docs/OVERLAY.md. A nil *EgressConfig means egress
+// UDP flows; see "Egress" in docs/networking/overlay-design.md. A nil *EgressConfig means egress
 // is denied, which is the default and keeps the network hermetic.
 type EgressConfig struct {
 	// Allow lists IPv4 CIDRs of otherwise denied private ranges that guests may
@@ -87,13 +87,13 @@ var privateRanges = []netip.Prefix{
 	mustPrefix("100.64.0.0/10"), mustPrefix("198.18.0.0/15"), mustPrefix("192.0.0.0/24"),
 }
 
-// egressVerdict applies the egress policy table of docs/OVERLAY.md to one
+// egressVerdict applies the egress policy table of docs/networking/overlay-design.md to one
 // destination on the default subnet; see egressVerdictIn.
 func egressVerdict(dst netip.Addr, allow []netip.Prefix, hostAddrs []netip.Addr) (allowed bool, reason string) {
 	return egressVerdictIn(neverAllow, dst, allow, hostAddrs)
 }
 
-// egressVerdictIn applies the egress policy table of docs/OVERLAY.md to one
+// egressVerdictIn applies the egress policy table of docs/networking/overlay-design.md to one
 // destination. never is the never-allow set of the overlay (neverAllowIn) and
 // hostAddrs are the addresses of the host's interfaces. The never-allow set
 // is checked first, so an allow CIDR cannot override it.

@@ -94,7 +94,7 @@ An Ubuntu probe showed `systemd-detect-virt` returning `none` and the KVP daemon
 - EC2: `TestEC2ProvisioningIntegration`, `TestEC2RebootIntegration`, `TestENAJumboGuestIntegration` with `POUF_TEST_ENA_EBS=1`, `TestEC2VFIOReprovisioning`.
 - GCE: `TestGCERebootIntegration`, `TestGCEVFIORebootIntegration`, `TestGCEVFIOARM64RebootIntegration`, `TestGCEStartupRebootIntegration`, `TestGCENativeAgentRebootIntegration`, `TestGCEReprovisioningIntegration`, `TestGCEGuestAgentIntegration` (`internal/qemu`). Simulated verifier tests cover success, missing reboot, changed host key, stale cloud-init, wrong instance, extra reboot, failing workload, stale/failed startup evidence and stale agent boot IDs.
 - Azure: `TestAzureRebootIntegration`, `TestAzureProvisioningIntegration` (`internal/qemu`); `TestAzureAuthenticatedProvisioning`, `TestAzureAgentIMDS` (`internal/msvmx64`); `TestAzureARM64TCGGenericProvisioningControl` (`internal/qemu/azure_arm64_tcg_test.go`).
-- Opt-in commands are in the [README](../../../README.md) "Tests" section.
+- Opt-in commands are in [Tests](../../../docs/testing/tests.md).
 
 ## Pitfalls
 

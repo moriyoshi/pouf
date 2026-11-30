@@ -29,7 +29,7 @@ bazel build //:qemu
 
 Use `bazel-bin/contrib/qemu/qemu/bin/qemu-system-x86_64` for
 `--qemu-binary`, and put the bundle's `bin` directory on PATH to use its
-`qemu-img`. See [Bazel build requirements, targets and validation](../../docs/BUILD.md).
+`qemu-img`. See [Bazel build requirements, targets and validation](../../docs/development/build.md).
 The Linux/ARM64-compatible `//:qemu_tcg` target builds an x86 TCG emulator
 without VMBus; it is a separate target and cannot satisfy native acceptance.
 
@@ -135,7 +135,7 @@ then verifies restoration of the overwritten memory, exposed registers,
 segment caches and descriptor tables before continuing the probe. The probe
 checks the resulting `SVR=0xff` and masked LINT1. The optional EC2 boot-matrix
 test can also run this handoff before a real disk image using
-`POUF_BOOT_NITRO_HANDOFF=1`; see the [boot-test instructions](../../README.md).
+`POUF_BOOT_NITRO_HANDOFF=1`; see the [boot-test instructions](../../docs/hardware/nitro-x86-experiments.md#nitro-bios-handoff).
 This changes the handoff
 state in that test VM only; it is not integrated into the image runner and does
 not implement Nitro's APIC interrupt delivery or prevent later LVT writes.
@@ -225,7 +225,8 @@ evidence. A missing extension cannot produce a virtio-only pass.
 
 This integration is experimental. The protocol, probe, QMP and failure fixtures
 pass, but native KVM acceptance remains pending; use
-`TestVMBusHeartbeatIntegration` with the inputs documented in the main README.
+`TestVMBusHeartbeatIntegration` with the inputs documented in
+[Native VMBus acceptance](../../docs/testing/tests.md#native-vmbus-acceptance).
 
 ## Manual native guest bring-up
 

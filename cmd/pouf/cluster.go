@@ -350,7 +350,7 @@ var clusterRunner = struct {
 var clusterSubcommands = map[string]bool{"check": true, "up": true, "down": true, "ls": true}
 
 // cluster runs every instance of a spec on one in-process overlay; see
-// docs/OVERLAY.md "Multi-VM runs". `pouf cluster SPEC` and
+// docs/networking/overlay-design.md "Multi-VM runs". `pouf cluster SPEC` and
 // `pouf cluster check SPEC` are the same command.
 type clusterCmd struct {
 	cliconfig.Flags

@@ -123,7 +123,7 @@ Pouf has two separate experimental Azure ARM64 paths. `pouf msvm` is a Linux/ARM
 - `cmd/pouf-vmbus-qemu/partition_arm64.go`, `cmd/pouf-vmbus-qemu/pouf_vmbus.h`: ARM64 native ABI (`PoufPartitionExecuteARM64`, `...Fast`).
 - `internal/qemu/run.go`, `internal/qemu/config.go`, `internal/qemu/azure_arm64_efi.go`: TCG runner, validation, automatic EFI preparation. `internal/image/efi_only.go`: GPT check.
 - `internal/qemu/testdata/arm64_hvc_tcg_probe.c` (plugin used as `--azure-arm64-tcg-plugin`), `arm64_hvc_guest.S`, `arm64_hvc_boot_qemu.py`, `arm64_install_vmbus_acpi.S`, `arm64_vmbus_probe.asl`/`.aml`, `azure_arm64_acpi_installer.raw.gz`, `prepare_arm64_efi_only.py`, `arm64_net_backpressure_test.c`, `arm64_vmbus_driver_diag.sh`, `arm64_kvp_guest_diag.sh`.
-- `cmd/pouf-msvm/README.md`, [README](../../../README.md) (Azure ARM64 TCG section).
+- `cmd/pouf-msvm/README.md`, [Azure ARM64 TCG mode](../../../docs/providers/azure.md#azure-arm64-tcg-mode).
 
 ## Test Coverage
 

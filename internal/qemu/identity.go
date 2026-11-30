@@ -15,7 +15,7 @@ import (
 
 // Reproducible runs pin what pouf would otherwise randomize. Every instance
 // identity follows from one seed: the --seed value, or a random one recorded
-// in the report. See "Reproducibility" in docs/CONFIG.md.
+// in the report. See "Reproducibility" in docs/usage/configuration.md.
 
 // Identity kinds. The second instance of a reprovisioning run must differ
 // from the first, so it derives from its own kind.

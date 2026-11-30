@@ -358,8 +358,8 @@ Azure runs combine these with Microsoft's BSD-2-Clause-Patent MSVM firmware
 The private two-vCPU x64 path (a VMBus worker thread plus external or qtest
 MSI delivery) is a diagnostic, not a supported configuration. Like mediated
 DMA and the ARM64 wake, its qtest mechanisms grant broad guest access and are
-not production transports. See [docs/VMBUS.md](../../docs/VMBUS.md) and
-[docs/BUILD.md](../../docs/BUILD.md).
+not production transports. See [docs/hardware/vmbus.md](../../docs/hardware/vmbus.md) and
+[docs/development/build.md](../../docs/development/build.md).
 
 ## Nitro Handoff Compatibility
 
@@ -413,4 +413,4 @@ toolchain. Bazel (`MODULE.bazel`, `.bazelversion`) additionally owns the
 pinned QEMU source, Go c-archives, device staging, firmware fetch/verification,
 bundles, and test suites such as `//:vmbus_tests`, `//:ena_tests`,
 `//:gvnic_tests` and `//:nitro_lapic_tests`. Target details are in
-[docs/BUILD.md](../../docs/BUILD.md).
+[docs/development/build.md](../../docs/development/build.md).

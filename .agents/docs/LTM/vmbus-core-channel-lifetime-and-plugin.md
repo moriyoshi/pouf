@@ -151,7 +151,7 @@ The opt-in experimental TCG plugin intercepts Hyper-V discovery, MSRs and hyperc
 - `internal/qemu/testdata/tcg_plugin_vmbus_probe.c`: x64 TCG diagnostic plugin (fatal marker, `idle-pump`, `shared-ram-io`).
 - `internal/msvmx64/run.go`: x64 runner with fatal-marker cancellation and plugin option wiring.
 - `internal/hyperv/msvm/run_linux_arm64_test.go`: ARM64 rebind test.
-- [`docs/VMBUS.md`](../../../docs/VMBUS.md): design and remaining work.
+- [`docs/hardware/vmbus.md`](../../../docs/hardware/vmbus.md): design and remaining work.
 
 ## Test Coverage
 

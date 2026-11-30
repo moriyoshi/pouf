@@ -63,7 +63,7 @@ type FabricConfig struct {
 	// clear of the service, loopback, link-local and multicast ranges) has
 	// its gateway at the first host address; its network, broadcast and
 	// provider-reserved addresses are never leased, and lease MACs are
-	// 02:00:a:b:c:d for address a.b.c.d. See "Addressing" in docs/OVERLAY.md.
+	// 02:00:a:b:c:d for address a.b.c.d. See "Addressing" in docs/networking/overlay-design.md.
 	Subnet netip.Prefix
 	// Reservations are applied in order by NewFabric, as if by Reserve.
 	Reservations []LeaseReservation
@@ -148,7 +148,7 @@ func (s *connSet) closeAll() {
 }
 
 // Fabric is one services stack plus an IPv4 router with proxy ARP, with up to
-// MaxAttachments ports (see "Router" in docs/OVERLAY.md).
+// MaxAttachments ports (see "Router" in docs/networking/overlay-design.md).
 //
 // Structure: the services stack is a single gVisor NIC (channel endpoint) with
 // the gateway MAC. Each Attachment is a port. A port's reader goroutine applies
@@ -1089,7 +1089,7 @@ var azureProxyMAC = net.HardwareAddr{0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc}
 
 // peerMAC is the source MAC a receiver sees for traffic from attachment a, and
 // the MAC the fabric answers ARP with for a's address: the provider rule of
-// docs/OVERLAY.md. ec2 and no provider expose the lease MAC, gce the gateway
+// docs/networking/overlay-design.md. ec2 and no provider expose the lease MAC, gce the gateway
 // MAC and azure a fixed virtual MAC.
 func (f *Fabric) peerMAC(a *Attachment) net.HardwareAddr {
 	switch f.cfg.Provider {
@@ -1111,7 +1111,7 @@ func (f *Fabric) isServiceIP(ip []byte) bool {
 }
 
 // forwardFromPort routes a frame that passed port security; see "Router" in
-// docs/OVERLAY.md. The one-guest legacy network has no peers and hands every
+// docs/networking/overlay-design.md. The one-guest legacy network has no peers and hands every
 // frame to the services stack, as it always did.
 func (f *Fabric) forwardFromPort(src *Attachment, frame []byte) {
 	if f.legacy {

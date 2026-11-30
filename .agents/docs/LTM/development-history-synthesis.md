@@ -11,8 +11,8 @@ the source topic documents listed below and removed from the journal; the
 original section to its documents. The ordering is by recorded milestone, not a
 claim that every experiment or its exact date is known. Earlier observations
 are historical: later work sometimes replaced a diagnostic or narrowed its
-conclusions. The [README](../../../README.md), implementation, and tests are
-the source for current options and restrictions.
+conclusions. The [README](../../../README.md), the [user docs](../../../docs/index.md),
+implementation, and tests are the source for current options and restrictions.
 
 ## Included Documents
 
@@ -332,7 +332,8 @@ arguments and an explicit root partition are supported. A unique Linux
 filesystem or ARM64 Linux-root GPT type can be selected automatically;
 ambiguous or other layouts need an explicit partition. Original guest
 kernel arguments are not automatically preserved. The host utilities and
-temporary-space requirements are listed in the README.
+temporary-space requirements are listed in
+[Azure ARM64 TCG mode](../../../docs/providers/azure.md#azure-arm64-tcg-mode).
 
 Debian 12 passed authenticated provisioning with automatic preparation,
 including a kernel-argument check from `/proc/cmdline`. A disposable Debian
@@ -423,6 +424,6 @@ evidence that the emulated hardware failed.
 
 For detailed commands, environment variables, individual diagnostic outcomes,
 and implementation history, consult the source topic documents in [INDEX.md](./INDEX.md), [README.md](../../../README.md),
-[docs/VMBUS.md](../../../docs/VMBUS.md), [docs/BUILD.md](../../../docs/BUILD.md), and the relevant
+[docs/index.md](../../../docs/index.md), [docs/hardware/vmbus.md](../../../docs/hardware/vmbus.md), [docs/development/build.md](../../../docs/development/build.md), and the relevant
 integration tests. Historical observations may be superseded: later work
 sometimes narrowed an earlier "not yet demonstrated" statement.

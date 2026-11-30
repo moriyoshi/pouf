@@ -122,18 +122,19 @@ the validation layers is in [OVERVIEW.md](OVERVIEW.md#validation-posture).
 - Every bug fix needs a regression test at the lowest layer that reproduces it.
 - Guest integration tests are opt-in through environment variables
   (`POUF_INTEGRATION=1`, `POUF_CLOUD_INIT_IMAGE`, `POUF_VMBUS_QEMU`, and
-  the per-test variables listed in the README "Tests" section). They skip on
+  the per-test variables listed in
+  [docs/testing/tests.md](../../docs/testing/tests.md)). They skip on
   hosts without the required inputs; a skip is not a pass.
 - Guest tests that go through `pouf check` options are Starlark scenarios in
-  `e2e/scenarios/` run by `pouf-e2e` (docs/E2E.md); write new ones there.
+  `e2e/scenarios/` run by `pouf-e2e` ([docs/testing/e2e.md](../../docs/testing/e2e.md)); write new ones there.
   Go integration tests remain for component probes (direct QEMU, KVM,
   vfio-user, the msvm runners) and for runs that need unexported runner
   hooks. Run `pouf-e2e --check e2e/scenarios/*.star` after editing a scenario.
 - Tests must not download images or use the user's SSH identity; they create
   temporary keys and known-hosts files.
 - Run guest integration tests sequentially, especially under TCG and the race
-  detector. Use `-run` to select one test and a `-timeout` matching the README
-  guidance.
+  detector. Use `-run` to select one test and a `-timeout` matching the
+  guidance in docs/testing/tests.md.
 - Real guest tests can take minutes. Reuse a live test process, capture
   bounded diagnostics, and distinguish guest progress from completed
   assertions. Do not repeat an expensive test merely because output polling
@@ -157,7 +158,7 @@ go test ./<pkg>/...
 - When `BUILD.bazel`, `MODULE.bazel`, `contrib/**` or c-archive code changes,
   also build or test the affected Bazel targets (for example
   `bazel build //:pouf`, `bazel test //:vmbus_tests`); see
-  [docs/BUILD.md](../../docs/BUILD.md).
+  [docs/development/build.md](../../docs/development/build.md).
 - Python helpers under `contrib/` have their own tests
   (`contrib/msvm/test_*.py`, `contrib/qemu/test-*.py`, `*_test.py`); run the
   ones next to any helper you change.

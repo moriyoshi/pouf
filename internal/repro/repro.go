@@ -2,7 +2,7 @@
 
 // Package repro holds what every runner shares for reproducible runs: the
 // identity seed, the instance ID derivation, the pinned clock and the pinned
-// source image digest. See "Reproducibility" in docs/CONFIG.md.
+// source image digest. See "Reproducibility" in docs/usage/configuration.md.
 package repro
 
 import (

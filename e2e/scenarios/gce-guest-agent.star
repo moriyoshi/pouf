@@ -10,7 +10,7 @@
 #                               update once the agent's long poll is pending
 #                               and waits for the agent to install the key
 # Ported from TestGCEGuestAgentIntegration. The fixture is built by
-# TestPrepareGCEAgentFixture (README "GCE startup scripts").
+# TestPrepareGCEAgentFixture (docs/testing/tests.md "GCE guest agent").
 #
 # Environment:
 #   POUF_GCE_AGENT_IMAGE  the agent-only fixture image (required)

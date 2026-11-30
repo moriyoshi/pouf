@@ -64,7 +64,7 @@ separately rather than inferred from a generic-device boot.
   attach VMBus. Their passing GCE and Azure ARM64 runs use virtio-net or generic
   NVMe.
 - Bazel builds the CLI, a pinned project-controlled QEMU, plugins, device
-  archives and firmware bundles ([docs/BUILD.md](../../docs/BUILD.md)).
+  archives and firmware bundles ([docs/development/build.md](../../docs/development/build.md)).
 
 ### Guest boot matrix
 
@@ -127,10 +127,16 @@ risks. The native Apple backend is scoped after feasibility testing.
 
 ## Documentation Map
 
-- `README.md`: human-facing usage, CLI options, per-provider verification
-  recipes, reports, and integration-test commands.
-- `docs/BUILD.md`: Bazel QEMU, plugin, firmware and bundle targets.
-- `docs/VMBUS.md`: VMBus emulation design, implemented core and remaining work.
+- `README.md`: human-facing essentials (what pouf is, requirements, build,
+  a first run) and links into `docs/`.
+- `docs/index.md`: map of the user and developer documentation: usage,
+  configuration, reports, per-provider verification recipes, device models,
+  networking, tests and builds.
+- `docs/testing/tests.md`: test commands and every opt-in integration-test
+  recipe with its environment variables.
+- `docs/development/build.md`: Bazel QEMU, plugin, firmware and bundle targets.
+- `docs/hardware/vmbus.md`: VMBus emulation design, implemented core and remaining work.
+- `docs/networking/overlay-design.md`: overlay network design.
 - `cmd/pouf-msvm/README.md`, `contrib/msvm/README.md`,
   `contrib/qemu/README.md`, `contrib/qemu/tcg/README.md`: component guides.
 - `.agents/docs/ARCHITECTURE.md`: repository layout, components, backends,

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 // Package overlay implements the `pouf network` daemon and the client that
-// lets a run join it. See docs/OVERLAY.md "Overlay daemon".
+// lets a run join it. See docs/networking/overlay-design.md "Overlay daemon".
 //
 // Wire protocol: every connection to the control socket starts with one
 // newline-delimited JSON request (at most maxLine bytes, read within

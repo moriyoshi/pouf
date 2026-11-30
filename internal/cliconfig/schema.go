@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 // Package cliconfig implements configuration files and user profiles for the
-// pouf command line; see docs/CONFIG.md.
+// pouf command line; see docs/usage/configuration.md.
 //
 // A file is TOML, YAML or JSON and holds a [defaults] table, one table per
 // command and a [profiles] table. Values are merged under the precedence

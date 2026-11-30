@@ -7,7 +7,7 @@
 # fail (legacy runners report unit success even then, so the verdict must come
 # from the journal); and a project-level startup-script as the fallback.
 # Ported from TestGCEStartupScriptIntegration. The fixture is built by
-# TestPrepareGCEStartupFixture (README "GCE startup scripts").
+# TestPrepareGCEStartupFixture (docs/testing/tests.md "GCE startup scripts").
 #
 # Environment:
 #   POUF_GCE_STARTUP_IMAGE  the prepared fixture image (required)

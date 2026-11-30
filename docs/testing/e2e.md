@@ -6,6 +6,42 @@ Scenarios replace the `sleep 60` hack of the two-guest integration tests. A VM i
 
 A scenario run is evidence only for what it asserts: the provider metadata, guest image, architecture and accelerator it actually used. A skipped scenario is not a pass.
 
+## Quick start
+
+`pouf-e2e` runs Starlark scenarios (`e2e/scenarios/*.star`). A scenario
+defines guests with `vm()` and overlays with `overlay()`, boots them with
+`start()`, runs commands in the provisioned guests over SSH with `vm.sh()`,
+asserts on the results, and releases the guests with `stop()`. Guests stay up
+between `start()` and `stop()`, so scenarios can coordinate several VMs
+without guessing timings. Guests take the same arguments, profiles and
+config files as `pouf check`.
+
+```sh
+go build -o .agents-workspace/tmp/pouf-e2e ./cmd/pouf-e2e
+pouf-e2e --check e2e/scenarios/*.star       # resolve only, no QEMU
+pouf-e2e --preflight e2e/scenarios/*.star   # probe QEMU, qemu-img, firmware, KVM
+POUF_CLOUD_INIT_IMAGE=/path/to/genericcloud.qcow2 POUF_CLOUD_INIT_USER=debian \
+  pouf-e2e e2e/scenarios/smoke.star
+```
+
+- **Artifacts:** each scenario gets
+  `.pouf/e2e/<scenario>-<timestamp>/`, or `--artifacts DIR`. It holds the
+  scenario log, every VM's run directory and every overlay's snapshot and
+  egress trace. On failure the directory is kept, and the tails of the key
+  logs are printed. `--keep-artifacts` also keeps it on success.
+- **Skips:** a scenario skips itself with `require_env()` or `skip()`. Skips
+  are reported as skips, never as passes.
+- **Internet:** scenarios that enable public egress contact real networks.
+  They run only with `--allow-internet`, which preflight checks and the
+  harness enforces at run time.
+
+The scenarios in `e2e/scenarios/` have passed with Debian 12 ARM64 and
+x86-64 guests under TCG (see
+[Guest scenarios](tests.md#guest-scenarios)). Builtins, the VM lifecycle,
+preflight capabilities and how to add a builtin are described in
+[Scenario language](#scenario-language), [Hold mode](#hold-mode),
+[Preflight](#preflight) and [Adding a builtin](#adding-a-builtin).
+
 ## Running
 
 ```
@@ -94,7 +130,7 @@ Scenarios are Starlark with top-level `for`/`if` and reassignment of globals ena
 overlay(name, provider, egress="denied", egress_allow=[], egress_dns=[], mtu=0, subnet="")
 ```
 
-Creates an in-process overlay network (`network.NewFabric`), the same fabric `pouf cluster` uses. `name` is a lowercase DNS label; `provider` is `ec2`, `gce`, `azure` or `none` and selects the metadata services; every VM on the overlay must use the same metadata provider. `egress = "public"` relays guest TCP and UDP to real networks under the egress policy (`egress_allow` adds private IPv4 CIDRs, `egress_dns` sets upstream resolvers) and requires `--allow-internet`. `mtu` of 0 selects the default. `subnet` (a CIDR, `/16` to `/28`) gives the overlay a custom subnet with its gateway at `.1` (docs/OVERLAY.md "Addressing"); the value has `.subnet` and `.gateway` attributes.
+Creates an in-process overlay network (`network.NewFabric`), the same fabric `pouf cluster` uses. `name` is a lowercase DNS label; `provider` is `ec2`, `gce`, `azure` or `none` and selects the metadata services; every VM on the overlay must use the same metadata provider. `egress = "public"` relays guest TCP and UDP to real networks under the egress policy (`egress_allow` adds private IPv4 CIDRs, `egress_dns` sets upstream resolvers) and requires `--allow-internet`. `mtu` of 0 selects the default. `subnet` (a CIDR, `/16` to `/28`) gives the overlay a custom subnet with its gateway at `.1` ([Addressing](../networking/overlay-design.md#addressing)); the value has `.subnet` and `.gateway` attributes.
 
 Value attributes and methods: `.name`, `.provider`, `.egress`, `.dir`, `.trace()` (the `egress.jsonl` records written so far, as a list of dicts with `time`, `instance`, `proto`, `dst`, `verdict`, `reason`, `bytes_to_host`, `bytes_to_guest` and `duration_ms`; empty when egress is denied) and `.snapshot()` (the fabric snapshot as a dict: `provider`, `subnet`, `lease_prefix`, `gateway`, `dns`, `mtu`, `egress`, `attachments`).
 

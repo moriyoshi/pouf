@@ -47,7 +47,7 @@ var subnetConflicts = []struct {
 }
 
 // addressing is a fabric's subnet, gateway and lease rules; see "Addressing"
-// in docs/OVERLAY.md.
+// in docs/networking/overlay-design.md.
 //
 //   - The zero subnet keeps the legacy addressing exactly: 10.0.2.0/24,
 //     gateway 10.0.2.2, leases 10.0.2.15 to 10.0.2.78 with MAC

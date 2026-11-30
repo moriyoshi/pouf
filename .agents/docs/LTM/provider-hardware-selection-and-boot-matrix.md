@@ -72,7 +72,7 @@ Azure x64 TCG is single-vCPU in the public runner ([azure-x64-smp-investigation]
 | Azure | Debian 12 ARM64 | VMBus StorVSP and NetVSP, separate EFI volume | Authenticated Azure provisioning, root mount and guest networking. |
 | Azure | NetBSD 11.1 x64 | VMBus StorVSP and NetVSP | Root and resource disks, metadata across reboots, resource persistence and shutdown. |
 
-Boundaries: the NetBSD GCE cell uses virtio networking; the Azure ARM64 cell uses a separate EFI volume; Azure x64 is one vCPU; the experimental Nitro handoff does not implement the observed IPI drop. Mediated DMA is described in [tcg-dma-coherency-and-mediated-dma](./tcg-dma-coherency-and-mediated-dma.md). The canonical matrix lives in [OVERVIEW.md](../OVERVIEW.md) and the [README](../../../README.md).
+Boundaries: the NetBSD GCE cell uses virtio networking; the Azure ARM64 cell uses a separate EFI volume; Azure x64 is one vCPU; the experimental Nitro handoff does not implement the observed IPI drop. Mediated DMA is described in [tcg-dma-coherency-and-mediated-dma](./tcg-dma-coherency-and-mediated-dma.md). The canonical matrix lives in [OVERVIEW.md](../OVERVIEW.md) and the user docs ([README](../../../README.md), [provider devices](../../../docs/hardware/provider-devices.md) and the [provider guides](../../../docs/index.md#providers)).
 
 ## Files
 
@@ -91,7 +91,7 @@ Boundaries: the NetBSD GCE cell uses virtio networking; the Azure ARM64 cell use
 - NetBSD root evidence: `TestNetBSDGCERootEvidence`, `TestNetBSDNVMERootEvidence`, `TestNetBSDGCENVMeRootEvidence`.
 - Independent endpoints: `TestEC2VFIONetBSDRunnerBoot`, `TestEC2VFIOARM64FourCPURunnerBoot`, `TestEC2VFIONetBSDARM64FourCPURunnerBoot`, `TestGCEVFIOARM64GuestBoot`, `TestGCEVFIOARM64RebootIntegration`.
 - Workloads: `TestGVEJumboGuestIntegration`, `TestENAJumboGuestIntegration` (`internal/qemu/jumbo_integration_test.go`); `TestGCERebootIntegration` for the two-vCPU recheck.
-- Reproduction variables for the four-vCPU ARM64 Nitro cases are in the [README](../../../README.md).
+- Reproduction variables for the four-vCPU ARM64 Nitro cases are in [Tests](../../../docs/testing/tests.md#ebs-and-ena-endpoint-tests).
 
 ## Pitfalls
 

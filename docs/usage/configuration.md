@@ -4,6 +4,76 @@ pouf commands can take their options from configuration files as well as the
 command line. A configuration file can also define named profiles, which are
 reusable option sets that build on the built-in provider presets.
 
+## Quick start
+
+Any command's options can also come from TOML, YAML or JSON files, and
+reusable option sets can be saved as profiles. The full reference
+follows this summary, starting at [Files](#files).
+
+```toml
+# ~/.config/pouf/config.toml
+[defaults]
+accel = "tcg"
+
+[check]
+timeout = "10m"
+
+[profiles.debian-ec2]
+extends = "ec2"            # a preset (ec2, gce, azure, generic) or another profile
+ssh-user = "debian"
+verify-provisioning = true
+assert-command = ["cloud-init status --wait"]
+
+[profiles.debian-ec2-nitro]
+extends = "debian-ec2"
+provider-hardware = true
+root-device = "nitro-ebs"
+```
+
+```sh
+bin/pouf check --profile debian-ec2 disk.qcow2
+bin/pouf config show --profile debian-ec2-nitro check   # effective options and their sources
+```
+
+- **Files.** pouf reads the user file `$XDG_CONFIG_HOME/pouf/config.{toml,yaml,yml,json}`
+  (default `~/.config/pouf/`) if it exists, then each `--config FILE` in
+  order, later files winning. No file is read from the current directory.
+  `--no-user-config` skips the user file.
+- **Keys.** Keys are long option names without the dashes. Repeatable options
+  such as `assert-command` are lists, and durations are strings such as
+  `"90s"`. Unknown keys and wrong types are errors that name the file and the
+  key.
+- **Precedence**, from lowest to highest:
+  1. built-in defaults;
+  2. `[defaults]`, ignored by commands that lack a key;
+  3. the command's own section, such as `[check]`, `[msvm-x64]` or
+     `[network.up]`;
+  4. the profile chain;
+  5. the command line.
+
+  A repeatable option is replaced as a whole by the highest source that
+  sets it, never merged. Validation runs on the merged result, so a
+  combination that is invalid on the command line is invalid from a file
+  too.
+- **Profiles.** `--profile NAME` selects a preset, which is one of today's
+  provider profiles, or a user profile. A user profile must `extends` a
+  preset, directly or through other profiles. An unknown name fails first,
+  with `unknown profile "NAME": not a preset (ec2, gce, azure, generic) or a
+  profile in the configuration files`, followed by the defined profiles.
+- **Relative paths** for path options in a file (`ssh-key`, `user-data`,
+  `output`, the firmware options and so on) are resolved against that file's
+  directory, and `~/` expands to your home directory. `qemu-binary` and
+  `msvm-x64 --qemu` count as paths only when they contain a `/`. Paths on the
+  command line stay relative to the current directory.
+- **Cluster specs** can be TOML or YAML too. Each instance can name a
+  `profile`, and its `args` apply on top of it.
+- **Reproducibility.** Each run's `report.json` has an `invocation` record:
+  - the files read, with their SHA-256;
+  - the profile chain;
+  - the options that differ from the defaults, with resolved paths.
+
+  Key and user-data file contents are never recorded.
+
 ## Files
 
 Configuration is read from these files, in this order:
@@ -151,7 +221,7 @@ profile = "debian-ec2"
 args = ["--assert-command", "getent hosts b.pouf.internal", "a.qcow2"]
 ```
 
-In a `version: 1` spec, `defaults.profile` or an instance's `profile` selects the profile (`--profile` in `args` is rejected), and `defaults.args` apply before the instance's `args`. Path-valued options inside `args` resolve against the spec file's directory, as paths in configuration files resolve against theirs. The `[cluster]` section configures `pouf cluster`, `pouf cluster check` and `pouf cluster up` (`timeout`, `report-dir`). The lockfile records the configuration files the instances read by SHA-256 in `resolved.config_files`, and a lockfile run fails before boot unless it reads the same files with the same digests. See "Multi-VM runs" in [OVERLAY.md](OVERLAY.md).
+In a `version: 1` spec, `defaults.profile` or an instance's `profile` selects the profile (`--profile` in `args` is rejected), and `defaults.args` apply before the instance's `args`. Path-valued options inside `args` resolve against the spec file's directory, as paths in configuration files resolve against theirs. The `[cluster]` section configures `pouf cluster`, `pouf cluster check` and `pouf cluster up` (`timeout`, `report-dir`). The lockfile records the configuration files the instances read by SHA-256 in `resolved.config_files`, and a lockfile run fails before boot unless it reads the same files with the same digests. See [Multi-VM runs](../networking/overlay-design.md#multi-vm-runs-pouf-cluster).
 
 ## Inspecting the result
 
@@ -175,7 +245,8 @@ Each run's `report.json` gains an `invocation` object with:
 
 - the identity seed (`invocation.seed`, with `seed_source` `flag` or `random`) and a `reproduce` note.
 
-A run can therefore be repeated without the original files. With `seed`, `instance-id`, `clock` and `image-sha256` (valid config keys, for example `seed = "lab-1"` in a profile), the recorded options, the seed and `image.sha256` reproduce a run's instance and SMBIOS identity and its RTC start.
+A run can therefore be repeated without the original files. The options
+themselves are described in [Reproducible runs](reproducibility.md). With `seed`, `instance-id`, `clock` and `image-sha256` (valid config keys, for example `seed = "lab-1"` in a profile), the recorded options, the seed and `image.sha256` reproduce a run's instance and SMBIOS identity and its RTC start.
 
 The `[msvm]` and `[msvm-x64]` sections accept `seed`, `instance-id`, `clock` and `image-sha256`. Their results use the same field names (`invocation.seed`, `seed_source`, `reproduce`, `instance_id`, `identity_source`, `clock`, `checks`), and `source_sha256` plays the role of `image.sha256`.
 

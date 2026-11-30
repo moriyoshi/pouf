@@ -87,7 +87,7 @@ Each step added an opt-in environment variable on top of the previous ones; all 
 ### Build artifacts and bundle
 
 - `//:vmbus_tcg_probe` builds the plugin against the Bazel VMBus archive; tests accept it via `POUF_PLUGIN_VMBUS_LIBRARY`.
-- `//:qemu_plugin_tcg` (x86-64 guests, QEMU 11.1.3) and `//:qemu_plugin_arm64_tcg` build the plugin hosts. A rebuild with an external SDK (Ninja 1.11.1, Meson 1.11.1; later `/tmp/puffy-qemu-sdk` with explicit `PATH`, `PKG_CONFIG_PATH`, `PKG_CONFIG_SYSROOT_DIR`, `QEMU_EXTRA_CFLAGS`, `QEMU_EXTRA_LDFLAGS`, `LD_LIBRARY_PATH`) produces a binary with a runtime search path into that SDK. An older Meson on `PYTHONPATH` can shadow the compatible one. See [docs/BUILD.md](../../../docs/BUILD.md).
+- `//:qemu_plugin_tcg` (x86-64 guests, QEMU 11.1.3) and `//:qemu_plugin_arm64_tcg` build the plugin hosts. A rebuild with an external SDK (Ninja 1.11.1, Meson 1.11.1; later `/tmp/puffy-qemu-sdk` with explicit `PATH`, `PKG_CONFIG_PATH`, `PKG_CONFIG_SYSROOT_DIR`, `QEMU_EXTRA_CFLAGS`, `QEMU_EXTRA_LDFLAGS`, `LD_LIBRARY_PATH`) produces a binary with a runtime search path into that SDK. An older Meson on `PYTHONPATH` can shadow the compatible one. See [docs/development/build.md](../../../docs/development/build.md).
 - `--bundle DIR` rejects mixing with explicit artifact paths. The bundle manifest also records whether the executable advertises `vfio-user-pci` (a transport capability, not device evidence); both x64 and ARM64 bundles reported it consistently.
 
 ### Independent single-vCPU worker

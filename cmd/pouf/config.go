@@ -10,7 +10,7 @@ import (
 	"pouf/internal/cliconfig"
 )
 
-// configCmd groups the configuration inspection commands; see docs/CONFIG.md.
+// configCmd groups the configuration inspection commands; see docs/usage/configuration.md.
 type configCmd struct {
 	Show configShowCmd `cmd:"" help:"Print the effective options of COMMAND with the source of each value."`
 }

@@ -2,7 +2,7 @@
 
 // Package clusterspec decodes, validates and resolves version 1 of the
 // `pouf cluster` spec, and writes the lockfile (resolved.yaml) that
-// reproduces a run. See "Multi-VM runs (`pouf cluster`)" in docs/OVERLAY.md.
+// reproduces a run. See "Multi-VM runs (`pouf cluster`)" in docs/networking/overlay-design.md.
 //
 // A spec without a version key is the older, legacy format, which cmd/pouf
 // still parses itself; Versioned tells the two apart.

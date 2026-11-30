@@ -104,7 +104,7 @@ These use the read-only trace plugin (`internal/qemu/testdata/tcg_plugin_nitro_t
 - `internal/qemu/nitro_uefi_stage_test.go`: `TestNitroUEFIStaging`, `TestNitroUEFIInvalidGPT`, `TestNitroUEFIMBRPartitionValidation`, `TestNitroUEFIStagesMBR`, `TestNitroUEFIStagesVendorLoader`, `TestNitroLoaderPath`, `TestPatchNitroChainPath`, `TestNitroUEFIConfig`.
 - `internal/qemu/ebs_vfio_runner_integration_test.go`: `TestEC2VFIONetBSDRunnerBoot` with `POUF_EBS_NETBSD_NITRO_CHAIN` and `POUF_EBS_NETBSD_APIC_TRACE=1`; `internal/qemu/nitro_apic_trace_test.go`: `TestNitroAPICStartupEvidence` (trace parser rejects incomplete or truncated evidence).
 - `TestProviderBootMatrix` with `POUF_BOOT_NITRO_HANDOFF`, `POUF_BOOT_NITRO_KEEP_LINT0`, `POUF_BOOT_NETBSD_NITRO_SMP`; `TestSmokedeggNitroENA`, `TestSmokedeggNitroAPICTrace`.
-- Unit: `internal/nitro/lapic` (`TestObservedHandoffAndSMPRegression`, `TestPolicyScopeAndReadback`, decoder tests); Nitro policy and C ABI Bazel tests; `python3 contrib/qemu/test-nitro-uefi-lapic.py <qemu-system-x86_64> ...` (README).
+- Unit: `internal/nitro/lapic` (`TestObservedHandoffAndSMPRegression`, `TestPolicyScopeAndReadback`, decoder tests); Nitro policy and C ABI Bazel tests; `python3 contrib/qemu/test-nitro-uefi-lapic.py <qemu-system-x86_64> ...` ([UEFI loader LAPIC probe](../../../docs/hardware/nitro-x86-experiments.md#uefi-loader-lapic-probe)).
 
 ## Pitfalls
 

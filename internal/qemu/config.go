@@ -38,7 +38,7 @@ type Config struct {
 	VerifyGuestNetwork         bool   `json:"verify_guest_network,omitempty"`
 	CaptureNetwork             bool   `json:"capture_network,omitempty"`
 	// Egress is "" or "denied" (the hermetic default) or "public"; see
-	// "Egress" in docs/OVERLAY.md. EgressAllow and EgressDNS refine "public".
+	// "Egress" in docs/networking/overlay-design.md. EgressAllow and EgressDNS refine "public".
 	Egress               string   `json:"egress,omitempty"`
 	EgressAllow          []string `json:"egress_allow,omitempty"`
 	EgressDNS            []string `json:"egress_dns,omitempty"`
@@ -145,7 +145,7 @@ func (c Config) Normalize() (Config, error) {
 		}
 		// The vfio-user NIC endpoints and the Azure ARM64 TCG plugin take the
 		// overlay lease MAC (nicMAC), but no overlay guest run has exercised
-		// them yet; see docs/OVERLAY.md.
+		// them yet; see docs/networking/overlay-design.md.
 		if c.NetworkDevice == "ena-vfio" || c.NetworkDevice == "gvnic-vfio" || c.AzureARM64TCGPlugin != "" {
 			return c, fmt.Errorf("overlay networking does not yet support vfio-user network devices or the Azure ARM64 TCG plugin: they present the overlay lease MAC, but no overlay guest run has validated them")
 		}

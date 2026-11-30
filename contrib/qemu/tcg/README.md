@@ -10,7 +10,7 @@ bazel test //:vmbus_tests
 bazel build //:qemu_hyperv_tcg
 ```
 
-Use the host dependencies in [the build guide](../../../docs/BUILD.md).
+Use the host dependencies in [the build guide](../../../docs/development/build.md).
 The boot probes additionally need an x86 assembler and linker. On an ARM64
 Debian/Ubuntu host, install `binutils-x86-64-linux-gnu`; on x86-64, native GNU
 `as` and `ld` work. The foreign action remains local and uses these host
