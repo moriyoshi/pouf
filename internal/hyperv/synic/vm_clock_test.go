@@ -3,6 +3,7 @@
 package synic
 
 import (
+	"encoding/binary"
 	"errors"
 	"testing"
 	"time"
@@ -98,5 +99,55 @@ func TestVMClockReferenceCounter(t *testing.T) {
 	f, err := c.ReferenceCounter()
 	if err != nil || f != 10 {
 		t.Fatalf("resumed count: %d %v", f, err)
+	}
+}
+
+// A pinned clock (pouf msvm --clock) starts guest-visible wall time, the
+// firmware's EFI GetTime included, at the pinned instant when the VM first
+// runs, advances by host elapsed time only while running, and leaves the
+// partition reference counter starting at zero.
+func TestVMClockAtPinsWallTimeOnly(t *testing.T) {
+	host := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	pinned := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
+	c, err := NewVMClockAt(func() time.Time { return host }, pinned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host = host.Add(time.Minute) // setup before the vCPUs start is not counted
+	if got := c.Now(); !got.Equal(pinned) {
+		t.Fatalf("paused pinned clock %v", got)
+	}
+	c.Resume()
+	if ticks, err := c.ReferenceCounter(); err != nil || ticks != 0 {
+		t.Fatalf("reference counter %d %v", ticks, err)
+	}
+	host = host.Add(90 * time.Second)
+	if got := c.Now(); !got.Equal(pinned.Add(90 * time.Second)) {
+		t.Fatalf("running pinned clock %v", got)
+	}
+	if ticks, err := c.ReferenceCounter(); err != nil || ticks != uint64(90*time.Second/(100*time.Nanosecond)) {
+		t.Fatalf("reference counter %d %v", ticks, err)
+	}
+	m := &testRAM{data: make([]byte, 64)}
+	rtc, err := NewMSVMClock(m, c.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rtc.GetTime(0); err != nil {
+		t.Fatal(err)
+	}
+	if year, month, day, hour, minute, second := binary.LittleEndian.Uint16(m.data[8:]), m.data[10], m.data[11], m.data[12], m.data[13], m.data[14]; year != 2030 || month != 1 || day != 1 || hour != 0 || minute != 1 || second != 30 {
+		t.Fatalf("EFI time %d-%d-%d %d:%d:%d", year, month, day, hour, minute, second)
+	}
+	c.Pause()
+	host = host.Add(time.Hour)
+	if got := c.Now(); !got.Equal(pinned.Add(90 * time.Second)) {
+		t.Fatalf("paused clock advanced %v", got)
+	}
+	if _, err := NewVMClockAt(nil, pinned); !errors.Is(err, ErrConfig) {
+		t.Fatalf("nil source: %v", err)
+	}
+	if _, err := NewVMClockAt(time.Now, time.Time{}); !errors.Is(err, ErrConfig) {
+		t.Fatalf("zero start: %v", err)
 	}
 }

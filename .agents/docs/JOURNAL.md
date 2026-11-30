@@ -1410,3 +1410,29 @@ Gate: `go vet ./...` and `go test ./...` are clean. Bazel `//internal/qemu:qemu_
 Gate: `go vet ./...` and `go test ./...` are clean. Bazel tests pass for `//internal/clusterspec`, vmcli, overlay, `//cmd/pouf:all`, `//cmd/pouf-e2e:all`, e2e, `qemu_test` and the providers.
 
 A first malformed-digest probe used 64 zeros, which YAML decodes as a number, and got a decode error. The retry with `f…f` exercised the digest check.
+
+## 2026-11-30 — Cluster follow-ups
+
+The four `cluster-follow-ups` items.
+
+1. **Joinable cluster overlays.**
+   - While `pouf cluster up` runs, its in-process fabric is also served through the overlay daemon protocol at `networks/NAME/control.sock`. `overlay.Config` gained `Fabric`, `Cluster` and `Reserved`.
+   - `pouf network ls` gained an OWNER column.
+   - Outside runs join with `--network overlay:NAME` and get the next free lease after the spec's reservations. The spec's names are refused.
+   - `network down` is refused for a cluster's overlay, and a cluster and a daemon of the same name refuse each other.
+2. **`arg_digests`.** v1 lockfiles pin every file named by a path-valued option in `defaults.args` and instance `args` (firmware, plugins, `--reprovision-user-data`, `--config`, `--qemu-binary` as a path). A bare `--qemu-binary` name is pinned through the binary the run reported. A mismatch or missing file fails before `report_dir` exists. Specs can also carry the key by hand.
+3. **Pins for msvm and msvm-x64.**
+   - Shared helpers moved to `internal/repro`; `internal/qemu` wraps them.
+   - Both runners take `--seed`, `--instance-id`, `--clock` and `--image-sha256`, also as config keys.
+   - The Azure VM ID derives from the seed (golden `cd593f1f-…`).
+   - `--clock`: x64 gets QEMU `-rtc base=`, the CMOS RTC; EFI GetTime and time-sync still follow the host through the plugin. ARM64 uses `synic.NewVMClockAt`, which backs EFI GetTime/SetTime and time-sync samples.
+   - Not guest-verified.
+4. **DNS lifetime (lead).** `Fabric.lookupName` answers from reservation until the overlay closes, including after detach. Addresses are never reused, and cloud DNS keeps stopped instances' names. `TestFabricDNSKeepsReservedAndDetachedNames` fails on the old code.
+
+Guest checks (Debian 12 ARM64, TCG, GCE overlay 10.128.0.0/20):
+- **Run to completion with the cross-instance `getent` asserts** that failed earlier today: both instances pass. `db` resolved `web` 5.3 s after `web` had finished and detached (lookup 10:17:17.5, `web` finished 10:17:12.2).
+- **`cluster up`:** the banner names the joinable overlay socket. `pouf network ls` shows `lab gce denied db,web cluster`.
+- **External join:** a separate `pouf check --network overlay:lab --instance-name extra` joined and got 10.128.0.3, the next free GCE address after .10 (fixed) and .2 (automatic). Inside that guest it resolved `web` and saw its /32 address, and it passed.
+- **`cluster down`:** both instances passed with their held sessions. The ready line now comes after both "verified" lines.
+
+Gate: `go vet ./...` and `go test ./...` are clean. 17 Bazel tests pass (repro, qemu, msvmx64, hyperv/*, msvmcli, clusterspec, overlay, `cmd/pouf`, `cmd/pouf-msvm`, `cmd/pouf-e2e`).

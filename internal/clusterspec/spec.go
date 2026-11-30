@@ -65,6 +65,9 @@ type Defaults struct {
 	ImageSHA256 string   `json:"image_sha256,omitempty" yaml:"image_sha256,omitempty"`
 	Profile     string   `json:"profile,omitempty" yaml:"profile,omitempty"`
 	Args        []string `json:"args,omitempty" yaml:"args,omitempty"`
+	// ArgDigests pins the files that path-valued options in Args name; see
+	// Instance.ArgDigests.
+	ArgDigests map[string]string `json:"arg_digests,omitempty" yaml:"arg_digests,omitempty"`
 }
 
 // Project is GCE project metadata shared by every instance.
@@ -90,13 +93,19 @@ type Instance struct {
 	Name string `json:"name" yaml:"name"`
 	// IP is the instance's fixed lease; empty takes the next free address
 	// in spec order.
-	IP          string    `json:"ip,omitempty" yaml:"ip,omitempty"`
-	Image       string    `json:"image,omitempty" yaml:"image,omitempty"`
-	ImageSHA256 string    `json:"image_sha256,omitempty" yaml:"image_sha256,omitempty"`
-	Profile     string    `json:"profile,omitempty" yaml:"profile,omitempty"`
-	Args        []string  `json:"args,omitempty" yaml:"args,omitempty"`
-	Identity    *Identity `json:"identity,omitempty" yaml:"identity,omitempty"`
-	Clock       string    `json:"clock,omitempty" yaml:"clock,omitempty"`
+	IP          string   `json:"ip,omitempty" yaml:"ip,omitempty"`
+	Image       string   `json:"image,omitempty" yaml:"image,omitempty"`
+	ImageSHA256 string   `json:"image_sha256,omitempty" yaml:"image_sha256,omitempty"`
+	Profile     string   `json:"profile,omitempty" yaml:"profile,omitempty"`
+	Args        []string `json:"args,omitempty" yaml:"args,omitempty"`
+	// ArgDigests pins, by SHA-256, the files that path-valued options in
+	// Args name (--firmware-code, --config and so on). Each key is such an
+	// option's value: a path, resolved against the spec's directory like
+	// the option itself, or the bare command name of --qemu-binary, which
+	// pins the executable found in PATH. Lockfiles pin every such file.
+	ArgDigests map[string]string `json:"arg_digests,omitempty" yaml:"arg_digests,omitempty"`
+	Identity   *Identity         `json:"identity,omitempty" yaml:"identity,omitempty"`
+	Clock      string            `json:"clock,omitempty" yaml:"clock,omitempty"`
 
 	// Inputs: each is inline or a file, never both. A file input may pin
 	// its SHA-256; lockfiles always do.

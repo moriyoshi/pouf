@@ -119,3 +119,43 @@ func TestRunReadsMSVMConfigSection(t *testing.T) {
 		t.Fatal("want validation error")
 	}
 }
+
+func TestCommandReproducibilityFlags(t *testing.T) {
+	c, err := parse(t, "--seed", "lab 1", "--instance-id", "cd593f1f-b307-4477-bb4e-e9143c8892fb", "--clock=2030-01-01T00:00:00Z", "--image-sha256", strings.Repeat("AB", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Seed != "lab 1" || c.InstanceID != "cd593f1f-b307-4477-bb4e-e9143c8892fb" || c.Clock != "2030-01-01T00:00:00Z" || c.ImageSHA256 != strings.Repeat("AB", 32) {
+		t.Fatalf("%+v", c)
+	}
+	base := []string{"--image", "i", "--firmware", "f", "--expect-serial", "x"}
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--seed", "a\tb"}, "--seed"},
+		{[]string{"--instance-id", "CD593F1F-B307-4477-BB4E-E9143C8892FB"}, "Azure --instance-id"},
+		{[]string{"--instance-id", "i-0123abcd"}, "Azure --instance-id"},
+		{[]string{"--clock", "2030-01-01T00:00:00.5Z"}, "whole seconds"},
+		{[]string{"--clock", "1969-12-31T23:59:59Z"}, "between 1970"},
+		{[]string{"--image-sha256", "abc"}, "--image-sha256"},
+	} {
+		err := Run(context.Background(), append(append([]string{"--no-user-config"}, base...), tc.args...), io.Discard, io.Discard)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%v: %v, want %q", tc.args, err, tc.want)
+		}
+	}
+}
+
+func TestRunReadsReproducibilityConfigKeys(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "r.toml")
+	doc := "[msvm]\nimage = \"i\"\nfirmware = \"f\"\nexpect-serial = \"x\"\nseed = \"lab\"\ninstance-id = \"cd593f1f-b307-4477-bb4e-e9143c8892fb\"\nimage-sha256 = \"" + strings.Repeat("ab", 32) + "\"\nclock = \"not a time\"\n"
+	if err := os.WriteFile(p, []byte(doc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err := Run(context.Background(), []string{"--no-user-config", "--config", p}, io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "--clock must be an RFC 3339 time") {
+		t.Fatalf("configured clock must be validated: %v", err)
+	}
+}

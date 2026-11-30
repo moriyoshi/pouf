@@ -34,6 +34,7 @@ import (
 	"pouf/internal/network"
 	"pouf/internal/provider/azure"
 	"pouf/internal/report"
+	"pouf/internal/repro"
 	"pouf/internal/verify"
 )
 
@@ -66,8 +67,13 @@ type Config struct {
 	VerifyShutdown            bool
 	ReleasedFirmwareCompat    bool
 	AssertCommands            []string
-	onNetworkLeaseOpen        func()          // test observer; must not block or reenter the runner
-	onAssertion               func(int, bool) // test observer; must not block or reenter verification
+	// Seed derives the Azure VM ID unless InstanceID or Azure.VMID gives
+	// one; Run draws and records a random seed when it is empty. Clock
+	// (RFC 3339) starts guest wall time; ImageSHA256 is the required source
+	// image digest. See package repro.
+	Seed, InstanceID, Clock, ImageSHA256 string
+	onNetworkLeaseOpen                   func()          // test observer; must not block or reenter the runner
+	onAssertion                          func(int, bool) // test observer; must not block or reenter verification
 }
 
 type ProvisioningResult struct {
@@ -124,6 +130,10 @@ func provisioningResult(value verify.Result, failure error, dir string) *Provisi
 }
 
 type Result struct {
+	// Invocation records the identity seed; InstanceID (the VM ID),
+	// IdentitySource, Clock and the image-digest check in Checks use the
+	// field names of pouf run's report.
+	Invocation                *report.Invocation   `json:"invocation,omitempty"`
 	Scope                     string               `json:"scope"`
 	Experimental              bool                 `json:"experimental"`
 	MemoryMiB                 int                  `json:"memory_mib"`
@@ -152,7 +162,28 @@ type Result struct {
 	Network                   network.Snapshot     `json:"network"`
 	Fabric                    azure.FabricSnapshot `json:"fabric"`
 	Provisioning              *ProvisioningResult  `json:"provisioning,omitempty"`
+	InstanceID                string               `json:"instance_id,omitempty"`
+	IdentitySource            string               `json:"identity_source,omitempty"`
+	Clock                     string               `json:"clock,omitempty"`
+	Checks                    []report.Check       `json:"checks,omitempty"`
 }
+
+// resolveVMID chooses the Azure VM ID and its identity source: an explicit
+// --instance-id, then a caller-preset Azure.VMID, then the seed derivation
+// that pouf run uses for Azure (instance name "").
+func resolveVMID(pins repro.Pins, preset string) (string, string, error) {
+	switch {
+	case pins.InstanceID != "":
+		return pins.InstanceID, repro.IdentitySourceExplicit, nil
+	case preset != "":
+		return preset, repro.IdentitySourceExplicit, nil
+	}
+	id, err := repro.DeriveInstanceID(pins.Seed, "azure", repro.KindInstanceID, "")
+	return id, repro.IdentitySourceSeed, err
+}
+
+// reproduceNote is the result's reminder of what reproduces a run.
+const reproduceNote = "Repeat with the same options, --seed set to the recorded seed, and an image whose SHA-256 is source_sha256 (--image-sha256 enforces it) to obtain the same Azure VM ID, SMBIOS serial and BIOS GUID; --clock pins the guest wall-clock start (firmware EFI time and, with --time-sync, Hyper-V time synchronization). Managed SSH keys, firmware entropy, the generation ID, boot IDs, timing and guest-side randomness are not pinned."
 
 // FirmwareBootEvent contains a decoded MSVM boot-device event. The values are
 // firmware status codes; an event alone does not prove a guest reached userspace.
@@ -380,6 +411,18 @@ func Run(ctx context.Context, cfg Config) (result Result, err error) {
 			return result, fmt.Errorf("Azure metadata MAC must match the synthetic NIC")
 		}
 	}
+	pins, err := repro.Pins{Seed: cfg.Seed, InstanceID: cfg.InstanceID, Clock: cfg.Clock, ImageSHA256: cfg.ImageSHA256}.Normalize("azure")
+	if err != nil {
+		return result, err
+	}
+	randomSeed := pins.Seed == ""
+	if randomSeed {
+		if pins.Seed, err = repro.NewSeed(); err != nil {
+			return result, err
+		}
+	}
+	result.Invocation = repro.Invocation(pins.Seed, randomSeed, reproduceNote)
+	result.Clock = pins.Clock
 	if cfg.TempRoot == "" {
 		cfg.TempRoot = os.TempDir()
 	}
@@ -395,6 +438,13 @@ func Run(ctx context.Context, cfg Config) (result Result, err error) {
 		return result, err
 	}
 	result.SourceSHA256 = info.SHA256
+	check, err := repro.CheckImageDigest(pins.ImageSHA256, info.SHA256, info.Path)
+	if check != nil {
+		result.Checks = append(result.Checks, *check)
+	}
+	if err != nil {
+		return result, err
+	}
 	firmwareFile, err := os.Open(cfg.Firmware)
 	if err != nil {
 		return result, err
@@ -422,13 +472,11 @@ func Run(ctx context.Context, cfg Config) (result Result, err error) {
 		}
 		result.FirmwareConduit = "released-legacy-smccc-compat"
 	}
-	if cfg.Azure.VMID == "" {
-		cfg.Azure.VMID, err = azure.NewID()
-		if err != nil {
-			return result, err
-		}
+	cfg.Azure.VMID, result.IdentitySource, err = resolveVMID(pins, cfg.Azure.VMID)
+	if err != nil {
+		return result, err
 	}
-	result.VMID = cfg.Azure.VMID
+	result.VMID, result.InstanceID = cfg.Azure.VMID, cfg.Azure.VMID
 	var signer ssh.Signer
 	if cfg.VerifyProvisioning {
 		var public string
@@ -461,7 +509,15 @@ func Run(ctx context.Context, cfg Config) (result Result, err error) {
 	var shutdownDevice *shutdown.Device
 	var ram []byte
 	var remappableRAM *synic.KVMRemappableRAM
-	clock, err := synic.NewVMClock(time.Now)
+	// A pinned clock starts guest wall time (firmware EFI GetTime and the
+	// time synchronization samples below) at --clock when the vCPUs first
+	// run. The reference counter and the architectural timer are unaffected.
+	var clock *synic.VMClock
+	if pinned, ok := pins.ClockTime(); ok {
+		clock, err = synic.NewVMClockAt(time.Now, pinned)
+	} else {
+		clock, err = synic.NewVMClock(time.Now)
+	}
 	if err != nil {
 		_ = os.RemoveAll(dir)
 		return result, err
@@ -637,9 +693,16 @@ func Run(ctx context.Context, cfg Config) (result Result, err error) {
 	}
 	if cfg.TimeSync {
 		// The reference counter follows VM elapsed time; UTC must come from
-		// the host clock, not the VM clock's frozen creation-time baseline.
+		// the host clock, not the VM clock's frozen creation-time baseline,
+		// unless --clock pinned the guest clock: then it is VM time, which
+		// started at the pinned instant, so the guest is not resynchronized
+		// to host time.
+		_, pinnedClock := pins.ClockTime()
 		timeSyncDevice, err = timesync.NewDevice(func() (time.Time, uint64, error) {
 			reference, sampleErr := clock.ReferenceCounter()
+			if pinnedClock {
+				return clock.Now(), reference, sampleErr
+			}
 			return time.Now(), reference, sampleErr
 		})
 		if err != nil {

@@ -35,6 +35,18 @@ type Config struct {
 	// overlay; nil denies it. The caller owns Egress.Trace and closes it
 	// after the server stops.
 	Egress *network.EgressConfig
+
+	// Fabric, when set, is served instead of a new fabric; MTU, Subnet and
+	// Egress are then ignored. The caller owns it: Close detaches the
+	// daemon's sessions but leaves the fabric open, and the caller closes
+	// it only after Close returns. Provider must match the fabric's.
+	Fabric *network.Fabric
+	// Cluster names the `pouf cluster up` that owns Fabric. Status reports
+	// it, and a down request is refused with a hint to stop the cluster.
+	Cluster string
+	// Reserved lists instance names only the fabric's owner attaches, such
+	// as a cluster's own instances; a session for one is refused.
+	Reserved []string
 }
 
 // Server is a running overlay daemon.
@@ -43,7 +55,10 @@ type Server struct {
 	dir    string
 	sock   string
 	fabric *network.Fabric
+	owned  bool // the server created fabric and closes it
 	ln     net.Listener
+	// reserved holds Config.Reserved.
+	reserved map[string]bool
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -77,7 +92,8 @@ func Ping(ctx context.Context, sock string) (*Status, error) {
 }
 
 // NewServer prepares the runtime directory, refuses to start over a live
-// daemon, replaces a stale socket, creates the fabric and starts listening.
+// daemon, replaces a stale socket, creates the fabric (unless cfg.Fabric
+// is set) and starts listening.
 func NewServer(ctx context.Context, cfg Config) (*Server, error) {
 	switch cfg.Provider {
 	case "ec2", "gce", "azure", "none":
@@ -87,6 +103,12 @@ func NewServer(ctx context.Context, cfg Config) (*Server, error) {
 	if err := validName(cfg.Name); err != nil {
 		return nil, err
 	}
+	provider := normProvider(cfg.Provider)
+	if cfg.Fabric != nil {
+		if fc := cfg.Fabric.Config(); fc.Name != cfg.Name || fc.Provider != provider {
+			return nil, fmt.Errorf("overlay %q (%s) cannot serve fabric %q (provider %q)", cfg.Name, cfg.Provider, fc.Name, fc.Provider)
+		}
+	}
 	dir := NetworkDir(cfg.Base, cfg.Name)
 	if err := EnsureDir(dir, cfg.Trusted); err != nil {
 		return nil, err
@@ -95,28 +117,37 @@ func NewServer(ctx context.Context, cfg Config) (*Server, error) {
 	if err := claimSocket(ctx, sock, fmt.Sprintf("overlay %q", cfg.Name)); err != nil {
 		return nil, err
 	}
-	provider := normProvider(cfg.Provider)
 	fctx, cancel := context.WithCancel(ctx)
-	fab, err := network.NewFabric(fctx, network.FabricConfig{
-		Name: cfg.Name, Provider: provider, MTU: cfg.MTU, Subnet: cfg.Subnet,
-		Metadata: provider != "", WireServer: provider == "azure", HostPlugin: provider == "azure",
-		Egress: cfg.Egress,
-	})
-	if err != nil {
-		cancel()
-		return nil, err
+	fab, owned := cfg.Fabric, false
+	if fab == nil {
+		var err error
+		fab, err = network.NewFabric(fctx, network.FabricConfig{
+			Name: cfg.Name, Provider: provider, MTU: cfg.MTU, Subnet: cfg.Subnet,
+			Metadata: provider != "", WireServer: provider == "azure", HostPlugin: provider == "azure",
+			Egress: cfg.Egress,
+		})
+		if err != nil {
+			cancel()
+			return nil, err
+		}
+		owned = true
 	}
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
-		fab.Close()
+		if owned {
+			fab.Close()
+		}
 		cancel()
 		return nil, err
 	}
 	_ = os.Chmod(sock, 0o600)
 	s := &Server{
-		cfg: cfg, dir: dir, sock: sock, fabric: fab, ln: ln, ctx: fctx, cancel: cancel,
-		sessions: map[string]*session{}, conns: map[net.Conn]struct{}{},
+		cfg: cfg, dir: dir, sock: sock, fabric: fab, owned: owned, ln: ln, ctx: fctx, cancel: cancel,
+		reserved: map[string]bool{}, sessions: map[string]*session{}, conns: map[net.Conn]struct{}{},
 		acceptDone: make(chan struct{}), done: make(chan struct{}),
+	}
+	for _, n := range cfg.Reserved {
+		s.reserved[n] = true
 	}
 	go s.acceptLoop()
 	context.AfterFunc(fctx, s.Close)
@@ -142,8 +173,8 @@ func (s *Server) Done() <-chan struct{} { return s.done }
 // Wait blocks until the daemon stops.
 func (s *Server) Wait() { <-s.done }
 
-// Close stops the daemon: it detaches every port, closes the fabric and
-// removes the socket and per-run artifacts.
+// Close stops the daemon: it detaches every port, closes the fabric (unless
+// the caller supplied it) and removes the socket and per-run artifacts.
 func (s *Server) Close() {
 	s.closeOnce.Do(func() {
 		s.cancel()
@@ -156,7 +187,9 @@ func (s *Server) Close() {
 		}
 		s.mu.Unlock()
 		s.wg.Wait()
-		s.fabric.Close()
+		if s.owned {
+			s.fabric.Close()
+		}
 		_ = os.Remove(s.sock)
 		if ports, _ := filepath.Glob(filepath.Join(s.dir, "p*.sock")); ports != nil {
 			for _, p := range ports {
@@ -225,6 +258,10 @@ func (s *Server) handle(c net.Conn) {
 	case opStatus:
 		_ = writeJSON(c, message{OK: true, Status: s.status()})
 	case opDown:
+		if s.cfg.Cluster != "" {
+			_ = writeJSON(c, message{Error: fmt.Sprintf("owned by cluster %q; stop it with: pouf cluster down %s", s.cfg.Cluster, s.cfg.Cluster)})
+			return
+		}
 		_ = writeJSON(c, message{OK: true})
 		go s.Close()
 	case opSession:
@@ -253,7 +290,7 @@ func (s *Server) status() *Status {
 	cfg := s.fabric.Config()
 	p := s.cfg.Provider
 	snap := s.fabric.Snapshot()
-	return &Status{Name: s.cfg.Name, Provider: p, MTU: cfg.MTU, PID: os.Getpid(), Socket: s.sock, Egress: snap.Egress, Fabric: snap}
+	return &Status{Name: s.cfg.Name, Provider: p, MTU: cfg.MTU, PID: os.Getpid(), Socket: s.sock, Egress: snap.Egress, Cluster: s.cfg.Cluster, Fabric: snap}
 }
 
 func (s *Server) lookup(id string) *session {
@@ -298,6 +335,14 @@ func (s *Server) serveSession(c net.Conn, req request) {
 	}
 	if req.MTU != 0 && req.MTU != cfg.MTU {
 		_ = writeJSON(c, message{Error: fmt.Sprintf("overlay %q has MTU %d, not %d", cfg.Name, cfg.MTU, req.MTU)})
+		return
+	}
+	if s.reserved[req.Instance] {
+		owner := fmt.Sprintf("overlay %q", s.cfg.Name)
+		if s.cfg.Cluster != "" {
+			owner = fmt.Sprintf("cluster %q", s.cfg.Cluster)
+		}
+		_ = writeJSON(c, message{Error: fmt.Sprintf("instance name %q is reserved by %s; choose another --instance-name", req.Instance, owner)})
 		return
 	}
 	if !filepath.IsAbs(req.ServicesSocket) {

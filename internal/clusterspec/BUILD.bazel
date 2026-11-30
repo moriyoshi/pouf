@@ -26,7 +26,10 @@ go_library(
 
 go_test(
     name = "clusterspec_test",
-    srcs = ["spec_test.go"],
+    srcs = [
+        "argdigest_test.go",
+        "spec_test.go",
+    ],
     embed = [":clusterspec"],
     deps = ["//internal/provider/gce"],
 )

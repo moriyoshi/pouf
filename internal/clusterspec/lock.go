@@ -25,6 +25,9 @@ type Outcome struct {
 	MAC         string
 	Status      string
 	Report      string
+	// QEMUBinary is the executable the run reported using. When the
+	// instance's --qemu-binary is a bare command name, the lockfile pins
+	// this file's digest under that name.
 	QEMUBinary  string
 	QEMUVersion string
 	Error       string
@@ -46,7 +49,10 @@ type LockInfo struct {
 // the run chose is explicit, so that loading it reproduces the same
 // per-instance invocations. Paths are absolute so that it works from any
 // directory, inline inputs are copied verbatim, and file inputs keep their
-// path plus a pinned digest (their contents are never copied).
+// path plus a pinned digest (their contents are never copied). The files
+// that path-valued options in args name are pinned in arg_digests; a bare
+// --qemu-binary command name is pinned only when the spec pinned it or an
+// instance that ran with it reported the executable it used.
 func (p *Plan) Lock(outcomes []Outcome, info LockInfo) *Spec {
 	s := p.Spec
 	subnet := info.Subnet
@@ -61,12 +67,33 @@ func (p *Plan) Lock(outcomes []Outcome, info LockInfo) *Spec {
 		ReportDir: p.ReportDir, Egress: s.Egress, EgressAllow: s.EgressAllow, EgressDNS: s.EgressDNS,
 		Seed: p.Seed, Clock: p.Clock, Project: s.Project,
 	}
-	if s.Defaults != nil && (s.Defaults.Profile != "" || len(p.DefaultArgs) > 0) {
-		lock.Defaults = &Defaults{Profile: s.Defaults.Profile, Args: p.DefaultArgs}
-	}
 	byName := map[string]Outcome{}
 	for _, o := range outcomes {
 		byName[o.Name] = o
+	}
+	defaultPins := copyDigests(p.DefaultArgDigests)
+	pins := make([]map[string]string, len(p.Instances))
+	for i, ip := range p.Instances {
+		pins[i] = copyDigests(ip.ArgDigests)
+		scope := &defaultPins
+		if ip.ownCommand {
+			scope = &pins[i]
+		}
+		bin := byName[ip.Name].QEMUBinary
+		if ip.command == "" || bin == "" || (*scope)[ip.command] != "" {
+			continue
+		}
+		// The runner reported the executable it found; a file that can no
+		// longer be read stays unpinned.
+		if sum, err := p.fileSHA256(bin); err == nil {
+			if *scope == nil {
+				*scope = map[string]string{}
+			}
+			(*scope)[ip.command] = sum
+		}
+	}
+	if s.Defaults != nil && (s.Defaults.Profile != "" || len(p.DefaultArgs) > 0) {
+		lock.Defaults = &Defaults{Profile: s.Defaults.Profile, Args: p.DefaultArgs, ArgDigests: defaultPins}
 	}
 	egress := info.Egress
 	if egress == "" {
@@ -80,12 +107,12 @@ func (p *Plan) Lock(outcomes []Outcome, info LockInfo) *Spec {
 	if p.SeedGenerated {
 		res.SeedSource = "generated"
 	}
-	for _, ip := range p.Instances {
+	for i, ip := range p.Instances {
 		o := byName[ip.Name]
 		src := ip.src
 		in := Instance{
 			Name: ip.Name, IP: o.IP, Image: ip.Image, ImageSHA256: o.ImageSHA256,
-			Profile: src.Profile, Args: ip.UserArgs, Clock: ip.OwnClock,
+			Profile: src.Profile, Args: ip.UserArgs, ArgDigests: pins[i], Clock: ip.OwnClock,
 			UserData: src.UserData, SSHKeys: src.SSHKeys, StartupScript: src.StartupScript,
 			AzureUserData: src.AzureUserData, Metadata: src.Metadata,
 		}
@@ -124,14 +151,25 @@ func (p *Plan) Lock(outcomes []Outcome, info LockInfo) *Spec {
 	return lock
 }
 
+func copyDigests(m map[string]string) map[string]string {
+	if len(m) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}
+
 // lockHeader explains the file to a reader.
 const lockHeader = `# pouf cluster lockfile: the spec of this run with every chosen value explicit.
 # Rerun it with a fresh report directory, for example:
 #   pouf cluster --report-dir NEW_DIR %s
 # The resolved block is informational and ignored on load, except that the
 # run must read the same configuration files (resolved.config_files). File
-# inputs are pinned by SHA-256; a changed file fails the run before any VM
-# boots.
+# inputs and the files that path-valued options in args name (arg_digests)
+# are pinned by SHA-256; a changed file fails the run before any VM boots.
 `
 
 // Marshal encodes a lockfile as YAML with an explanatory header.

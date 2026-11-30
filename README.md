@@ -1161,7 +1161,17 @@ pouf randomizes each run's instance identity. Four options pin what it would oth
   - time synchronization can correct it.
 - `--image-sha256 HEX` fails the run before QEMU starts, with a failed required `image-digest` check, if the source image's SHA-256 differs.
 
-SSH verification keys, IMDS tokens and guest-side randomness are not pinned. `pouf msvm` and `pouf msvm-x64` do not take these options yet. `e2e/scenarios/reproducible.star` checks the pins from inside a guest.
+SSH verification keys, IMDS tokens and guest-side randomness are not pinned. `pouf msvm` and `pouf msvm-x64` take the same four options, also as keys of their `[msvm]` and `[msvm-x64]` sections. The seed derives the Azure VM ID as `pouf run` does for Azure (empty instance name), and the VM ID also sets the SMBIOS system serial and BIOS GUID. Their JSON result records:
+- `invocation.seed`, `seed_source` and `reproduce`;
+- `instance_id` (equal to `vm_id`) and `identity_source`;
+- `clock`;
+- with `--image-sha256`, a required `image-digest` entry in `checks`. A mismatch fails before the firmware is read.
+
+`--clock` reaches different guest time sources in each runner:
+- `msvm-x64` passes QEMU `-rtc base=`, the emulated CMOS RTC. EFI GetTime and the `--time-sync` service come from the VMBus plugin and still report host time. After a guest reboot under `--allow-guest-reboot`, QEMU restarts from the pinned time plus the whole seconds since the first launch.
+- `msvm` (ARM64 KVM) starts its VM wall clock at the pinned time when the vCPUs first run, and advances it only while they run. That clock backs EFI GetTime/SetTime and, with `--time-sync`, the time-sync samples.
+
+Neither runner's clock pin has been checked from inside a guest. `e2e/scenarios/reproducible.star` checks the pins from inside a guest.
 
 ## Configuration files and profiles
 

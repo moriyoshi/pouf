@@ -32,6 +32,18 @@ func NewVMClock(source func() time.Time) (*VMClock, error) {
 	return &VMClock{source: source, current: now, origin: now, anchor: now}, nil
 }
 
+// NewVMClockAt is NewVMClock with virtual time starting at start instead of
+// the source's initial wall time, for a pinned guest clock. Virtual time then
+// advances from start by the source's elapsed time while running, exactly as
+// NewVMClock's does from its initial reading; the reference counter still
+// starts at zero.
+func NewVMClockAt(source func() time.Time, start time.Time) (*VMClock, error) {
+	if source == nil || start.IsZero() {
+		return nil, ErrConfig
+	}
+	return &VMClock{source: source, current: start, origin: start, anchor: source()}, nil
+}
+
 func (c *VMClock) advance() {
 	if !c.running {
 		return

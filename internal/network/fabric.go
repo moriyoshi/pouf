@@ -520,12 +520,20 @@ func (f *Fabric) attachmentByMAC(mac net.HardwareAddr) *Attachment {
 	return f.byMAC[key]
 }
 
-// lookupName resolves an attachment name for DNS.
+// lookupName resolves an instance name for DNS. A name resolves for the
+// fabric's lifetime once it is reserved or attached, including after its
+// instance has detached: addresses are never reused, so the answer cannot
+// become ambiguous, and cloud internal DNS likewise keeps the names of
+// stopped instances. Peers that finish at different times can therefore
+// still resolve each other; connecting to a detached peer simply fails.
 func (f *Fabric) lookupName(label string) net.IP {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
-	if a := f.names[label]; a != nil && a.live.Load() {
+	if a := f.names[label]; a != nil {
 		return a.ip
+	}
+	if ip, ok := f.reservations[label]; ok {
+		return net.IP(ip.AsSlice())
 	}
 	return nil
 }

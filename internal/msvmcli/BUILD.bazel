@@ -16,6 +16,7 @@ go_library(
     deps = [
         "//internal/cliconfig",
         "//internal/clikit",
+        "//internal/repro",
         "@com_github_alecthomas_kong//:kong",
     ] + select({
         ":linux_arm64": ["//internal/hyperv/msvm", "//internal/provider/azure"],

@@ -8,7 +8,7 @@ exports_files(["testdata/efi_pci_nvme_probe.bin"])
 
 go_library(
     name = "msvmx64",
-    srcs = ["bundle.go", "efi_arch.go", "provision.go", "reprovision.go", "run.go", "shutdown.go"] + select({
+    srcs = ["bundle.go", "efi_arch.go", "provision.go", "repro.go", "reprovision.go", "run.go", "shutdown.go"] + select({
         "@platforms//os:linux": ["external_msi_linux.go", "qemu_process_linux.go"],
         "//conditions:default": ["external_msi_other.go", "qemu_process_other.go"],
     }),
@@ -21,6 +21,7 @@ go_library(
         "//internal/image",
         "//internal/network",
         "//internal/provider/azure",
+        "//internal/repro",
         "//internal/report",
         "//internal/verify",
         "@org_golang_x_crypto//ssh",
@@ -32,7 +33,7 @@ go_library(
 
 go_test(
     name = "msvmx64_test",
-    srcs = ["bundle_test.go", "efi_arch_test.go", "provision_test.go", "reprovision_test.go", "run_integration_test.go", "run_test.go", "shutdown_test.go", "smp_boot_control_integration_test.go", "smp_initramfs_integration_test.go"] + select({
+    srcs = ["bundle_test.go", "efi_arch_test.go", "provision_test.go", "repro_test.go", "reprovision_test.go", "run_integration_test.go", "run_test.go", "shutdown_test.go", "smp_boot_control_integration_test.go", "smp_initramfs_integration_test.go"] + select({
         "@platforms//os:linux": ["external_msi_linux_test.go", "qemu_process_linux_test.go"],
         "//conditions:default": [],
     }),
@@ -58,6 +59,8 @@ go_test(
     deps = [
         "//internal/network",
         "//internal/provider/azure",
+        "//internal/repro",
+        "//internal/report",
         "//internal/testutil/efidisk",
         "//internal/verify",
         "@org_golang_x_crypto//ssh",

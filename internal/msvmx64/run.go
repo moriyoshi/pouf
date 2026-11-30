@@ -34,6 +34,8 @@ import (
 	"pouf/internal/image"
 	"pouf/internal/network"
 	"pouf/internal/provider/azure"
+	"pouf/internal/report"
+	"pouf/internal/repro"
 	"pouf/internal/verify"
 )
 
@@ -70,6 +72,14 @@ type Config struct {
 	TimeSync             bool
 	ShutdownService      bool
 	VerifyShutdown       bool
+	// Seed derives the Azure VM ID unless InstanceID gives one; Run draws
+	// and records a random seed when it is empty. Clock (RFC 3339) starts
+	// QEMU's emulated RTC via -rtc base=. ImageSHA256 is the required source
+	// image digest. See package repro.
+	Seed, InstanceID, Clock, ImageSHA256 string
+	seedRandom                           bool      // Seed was drawn by Run
+	identityKind                         string    // "" is repro.KindInstanceID
+	clockOrigin                          time.Time // first QEMU launch of a guest-reboot sequence
 	// smpProbe is an unsafe test-only mode; the public runner remains single-vCPU.
 	smpProbe                bool
 	smpNVMeProbe            bool // private mixed-storage SMP diagnostic
@@ -113,6 +123,10 @@ type Config struct {
 type SerialStep struct{ Trigger, Input string }
 
 type Result struct {
+	// Invocation records the identity seed; InstanceID (the VM ID),
+	// IdentitySource, Clock and the image-digest check in Checks use the
+	// field names of pouf run's report.
+	Invocation                                                      *report.Invocation    `json:"invocation,omitempty"`
 	Scope                                                           string                `json:"scope"`
 	Experimental                                                    bool                  `json:"experimental"`
 	CPUs                                                            int                   `json:"cpus"`
@@ -166,6 +180,11 @@ type Result struct {
 	Fabric                                                          azure.FabricSnapshot  `json:"fabric"`
 	Provisioning                                                    *ProvisioningResult   `json:"provisioning,omitempty"`
 	Reprovisioning                                                  *ReprovisioningResult `json:"reprovisioning,omitempty"`
+	InstanceID                                                      string                `json:"instance_id,omitempty"`
+	IdentitySource                                                  string                `json:"identity_source,omitempty"`
+	Clock                                                           string                `json:"clock,omitempty"`
+	Checks                                                          []report.Check        `json:"checks,omitempty"`
+	launchedAt                                                      time.Time             // QEMU argument time, for clock continuation
 	snapshotReady                                                   bool
 	shutdownSnapshotReady                                           bool
 	rebootService                                                   *azure.Service
@@ -651,6 +670,17 @@ func resetInterrupted(err error) bool {
 // Run checks a serial marker and optionally verifies provisioning. The opt-in
 // reboot path restarts the whole VM with a persistent disk and identity.
 func Run(ctx context.Context, c Config) (result Result, err error) {
+	if c, err = c.reproducible(); err != nil {
+		return result, err
+	}
+	defer func() {
+		result.Invocation = repro.Invocation(c.Seed, c.seedRandom, reproduceNote)
+		result.Clock = c.Clock
+	}()
+	return run(ctx, c)
+}
+
+func run(ctx context.Context, c Config) (result Result, err error) {
 	if c.VerifyReprovisioning {
 		return reprovision(ctx, c, Run)
 	}
@@ -677,6 +707,12 @@ func Run(ctx context.Context, c Config) (result Result, err error) {
 	if err != nil {
 		return result, err
 	}
+	if err = c.checkSourceDigest(original, &result); err != nil {
+		return result, err
+	}
+	// Every boot of the sequence carries the one check of the source.
+	digestChecks := result.Checks
+	c.ImageSHA256 = ""
 	c.Image = original.Path
 	dir, err := os.MkdirTemp("", "pouf-msvm-reboots-")
 	if err != nil {
@@ -706,6 +742,11 @@ func Run(ctx context.Context, c Config) (result Result, err error) {
 		c.rebootSnapshot = filepath.Join(dir, fmt.Sprintf("boot-%d.raw", reboot))
 		result, err = runOnce(ctx, c)
 		result.GuestReboots = reboot
+		result.Checks = append(append([]report.Check(nil), digestChecks...), result.Checks...)
+		if c.clockOrigin.IsZero() {
+			// Later boots continue the pinned clock instead of restarting it.
+			c.clockOrigin = result.launchedAt
+		}
 		if !onlyGuestReset(err) || !result.snapshotReady {
 			return result, err
 		}
@@ -893,6 +934,9 @@ func runOnce(ctx context.Context, c Config) (result Result, err error) {
 		return result, err
 	}
 	result.SourceSHA256 = info.SHA256
+	if err = c.checkSourceDigest(info, &result); err != nil {
+		return result, err
+	}
 	firmwareFile, err := os.Open(c.Firmware)
 	if err != nil {
 		return result, err
@@ -920,13 +964,14 @@ func runOnce(ctx context.Context, c Config) (result Result, err error) {
 	if err != nil {
 		return result, err
 	}
-	result.VMID = c.rebootVMID
-	if result.VMID == "" {
-		result.VMID, err = azure.NewID()
-		if err != nil {
-			return result, err
-		}
+	result.VMID, result.IdentitySource, err = c.vmID()
+	if err != nil {
+		return result, err
 	}
+	if c.rebootVMID != "" {
+		result.VMID = c.rebootVMID
+	}
+	result.InstanceID = result.VMID
 	vmID, err := vmbus.ParseGUID(result.VMID)
 	if err != nil {
 		return result, err
@@ -1322,6 +1367,8 @@ func runOnce(ctx context.Context, c Config) (result Result, err error) {
 		err = errors.Join(err, checkErr)
 	}()
 	args := []string{"-machine", machine, "-smp", cpuTopology, "-m", fmt.Sprint(c.MemoryMiB), "-cpu", "max,hypervisor=on,x2apic=off", "-L", data, "-display", "none", "-serial", "stdio", "-monitor", "none", "-nic", "none", "-no-reboot", "-drive", "file=" + bootstrapPath + ",if=floppy,format=raw", "-device", fmt.Sprintf("loader,file=%s,addr=%#x,force-raw=on", firmwarePath, layout.ImageBase), "-device", fmt.Sprintf("loader,file=%s,addr=%#x,force-raw=on", configPath, layout.ImageBase+layout.ImageSize+9*4096), "-device", "isa-debug-exit,iobase=0xf4,iosize=0x04", "-plugin", pluginOptions, "-d", "plugin"}
+	result.launchedAt = time.Now()
+	args = append(args, c.rtcArgs(result.launchedAt)...)
 	if c.q35PCIeProbe {
 		// The serial-only Azure machine does not need QEMU's automatic VGA
 		// and removable-media devices. The bootstrap floppy and serial ports

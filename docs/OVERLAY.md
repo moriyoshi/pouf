@@ -161,8 +161,9 @@ publicly documented VPC behavior.
 - **DHCP** looks up the attachment by client MAC and leases its fixed IP.
   Unknown MACs get no reply.
 - **DNS** keeps today's fixtures and adds `<name>.pouf.internal`, which
-  resolves to that attachment's IP. `guest.pouf.internal` and `pouf.local`
-  resolve to the requester's own IP.
+  resolves to that name's lease from the moment it is reserved or attached
+  until the overlay closes, including after the instance detaches.
+  `guest.pouf.internal` and `pouf.local` resolve to the requester's own IP.
 - **Metadata, WireServer and host plugin** are served on the shared service
   addresses. The HTTP server maps the request's remote IP to the attachment
   and calls that attachment's handler. A source with no handler gets 404.
@@ -276,6 +277,7 @@ instances:
 | `startup_script` / `startup_script_file` | GCE. |
 | `azure_user_data` / `azure_user_data_file` | Azure. |
 | `metadata` | GCE `attributes` and `tags`. Other providers have no such input and reject it. |
+| `arg_digests` | Also allowed in `defaults`. Pins files that path-valued options in the same scope's `args` name. Keys resolve like the options: relative to the spec's directory, or a bare `--qemu-binary` command name looked up in `PATH`. Values are 64-digit hexadecimal SHA-256 digests. A key that no path-valued option in that scope names is rejected; images use `image_sha256`. Every file a path-valued option names must exist and be a regular file, pinned or not, or the run fails before any VM boots. |
 
 - **Inputs:** each is given inline or as a file, never both.
   - A `*_file` may pin its digest with the matching `*_sha256` key, for example `user_data_sha256`.
@@ -293,6 +295,8 @@ Every version 1 run writes `report_dir/resolved.yaml` (mode 0600), pass or fail.
 How it records things:
 - Paths are absolute, so the lockfile works from any directory.
 - Inline inputs are copied verbatim. File inputs keep their path plus a `*_sha256` pin; their contents are never copied.
+- Files named by path-valued options in `args` are pinned in `arg_digests`, a map from the resolved path to its SHA-256. The options are `--firmware-code`, `--firmware-vars`, `--reprovision-user-data`, `--azure-arm64-tcg-plugin`, `--azure-arm64-tcg-efi-boot`, `--nitro-uefi-chainloader`, `--config`, and `--qemu-binary` given as a path. The map lives under `defaults` for `defaults.args` and under each instance for its own `args`.
+- A `--qemu-binary` given as a bare command name is pinned under that name with the digest of the executable the run reported. A rerun looks the name up in `PATH` and compares.
 - Its `resolved` block records:
   - the pouf version, the spec and its digest;
   - the gateway, egress and `hermetic`;
@@ -307,7 +311,7 @@ Rerun it with a fresh report directory:
 pouf cluster --report-dir out/lab-2 out/lab/resolved.yaml
 ```
 
-The rerun reproduces the same per-instance invocations: the same leases, instance IDs and image digests. The IDs are now explicit, so the reports say `identity_source: explicit`. A changed input file or image fails before any VM boots.
+The rerun reproduces the same per-instance invocations: the same leases, instance IDs and image digests. The IDs are now explicit, so the reports say `identity_source: explicit`. A changed input file, file named in `args`, or image fails before any VM boots, and nothing is left in the report directory.
 
 ### Long-running clusters
 
@@ -329,7 +333,12 @@ The control socket:
 - A second `up` with the same name is refused.
 - `pouf cluster ls` lists live clusters with their instances' IPs and SSH forwards. `pouf cluster down NAME` stops one and waits until its reports and lockfile are written.
 
-The cluster's overlay is in-process. `pouf network ls` does not show it, and `pouf run --network overlay:NAME` cannot join it.
+While `pouf cluster up` runs, its overlay is also served as overlay NAME, on the same control socket an overlay daemon uses (`$XDG_RUNTIME_DIR/pouf/networks/NAME/control.sock`):
+- `pouf network ls` lists it with OWNER `cluster`.
+- `pouf run|check --network overlay:NAME --instance-name N ...` joins it as an extra instance. With a version 1 spec, the instance gets the next free lease after the spec's reservations. The spec's instance names are refused, and so is a name that has already attached.
+- `pouf network down NAME` is refused; use `pouf cluster down NAME`.
+- When the cluster stops, joined runs are detached as when an overlay daemon stops: their session ends and the run fails with a network error. Their attachments appear in `overlay.json` under `fabric.attachments`, but not in `instances`, the verdict or the lockfile.
+- A cluster and an overlay daemon never share a name. `cluster up` is refused while `pouf network up` serves that name, and `network up` is refused while a `cluster up` of that name runs.
 
 ### Legacy specs
 
@@ -350,14 +359,15 @@ A spec without `version` keeps the earlier behavior:
 - Each instance writes its normal report under `report_dir/NAME/` and `report_dir/NAME.json`. Its network section adds `overlay`, `instance_name` and its lease.
 - `report_dir/overlay.json` lists the attachments, leases, per-port counters and each instance's verdict. The cluster passes only if every instance passes.
 - The EC2 instance ID, GCE instance ID and Azure VM ID derive from the seed and the instance name unless `identity.instance_id` pins them. The private IP and MAC come from the lease.
-- In a run to completion, each instance powers off as soon as it is verified, and its name stops resolving once it detaches (DNS answers only for attached instances). So an `--assert-command` that reaches another instance races against that instance's shutdown. Check cross-instance behavior with `pouf cluster up`, where verified instances are held, or in an e2e scenario, which holds every VM until `stop()`.
+- An instance's name (`NAME.pouf.internal`) resolves for the whole life of the overlay: from the moment its lease is reserved, which is before boot in a cluster, until the overlay closes, including after the instance has stopped. Addresses are never reused, so the answer cannot be ambiguous.
+- In a run to completion, each instance powers off as soon as it is verified, so an `--assert-command` that connects to another instance races against that instance's shutdown. Name lookups no longer race. Check cross-instance connectivity with `pouf cluster up`, where verified instances are held, or in an e2e scenario, which holds every VM until `stop()`.
 
 ## Overlay daemon (`pouf network`)
 
 - `pouf network up --name NAME --provider P [--subnet CIDR]` runs a fabric in the
   foreground, with control socket `$XDG_RUNTIME_DIR/pouf/networks/NAME/control.sock`
   (falling back to `/tmp/pouf-$UID/networks/NAME/`, mode 0700).
-  - `pouf network ls` lists live overlays.
+  - `pouf network ls` lists live overlays. Its columns are NAME, PROVIDER, EGRESS, INSTANCES (`-` when none) and OWNER: `-` for a daemon, `cluster` for the overlay of a running `pouf cluster up NAME`.
   - `pouf network down NAME` stops one.
 - `pouf run|check --network overlay:NAME --instance-name N ...` attaches
   through the control socket. Each run serves its provider handler on its own

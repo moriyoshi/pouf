@@ -20,6 +20,7 @@ go_library(
         "//internal/image",
         "//internal/network",
         "//internal/provider/azure",
+        "//internal/repro",
         "//internal/report",
         "//internal/verify",
         "@org_golang_x_crypto//ssh",
@@ -28,8 +29,8 @@ go_library(
 
 go_test(
     name = "msvm_test",
-    srcs = ["run_linux_arm64_test.go"],
+    srcs = ["repro_linux_arm64_test.go", "run_linux_arm64_test.go"],
     embed = [":msvm"],
     target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:aarch64"],
-    deps = ["//internal/hyperv/shutdown", "//internal/hyperv/synic", "//internal/provider/azure", "//internal/report", "//internal/verify"],
+    deps = ["//internal/hyperv/shutdown", "//internal/hyperv/synic", "//internal/provider/azure", "//internal/repro", "//internal/report", "//internal/verify"],
 )

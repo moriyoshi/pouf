@@ -14,6 +14,7 @@ import (
 	"strings"
 	"syscall"
 	"text/tabwriter"
+	"time"
 
 	"pouf/internal/cliconfig"
 	"pouf/internal/clikit"
@@ -80,6 +81,9 @@ func (c *networkUpCmd) Run(e *env) error {
 	if err != nil {
 		return err
 	}
+	if err := clusterLive(ctx, *name); err != nil {
+		return err
+	}
 	if c.EgressTrace != "" && egress == nil {
 		return errors.New("--egress-trace requires --egress public")
 	}
@@ -123,9 +127,19 @@ func (c *networkLsCmd) Run(e *env) error {
 		return err
 	}
 	w := tabwriter.NewWriter(e.out, 0, 4, 2, ' ', 0)
-	_, _ = fmt.Fprintln(w, "NAME\tPROVIDER\tEGRESS\tINSTANCES")
+	// OWNER is "-" for a `pouf network up` daemon and "cluster" for the
+	// overlay of `pouf cluster up NAME`. Empty columns print "-" so that
+	// every row has the same number of fields.
+	_, _ = fmt.Fprintln(w, "NAME\tPROVIDER\tEGRESS\tINSTANCES\tOWNER")
 	for _, st := range live {
-		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", st.Name, st.Provider, egressLabel(st.Egress), strings.Join(st.Instances(), ","))
+		instances, owner := strings.Join(st.Instances(), ","), "-"
+		if instances == "" {
+			instances = "-"
+		}
+		if st.Cluster != "" {
+			owner = "cluster"
+		}
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", st.Name, st.Provider, egressLabel(st.Egress), instances, owner)
 	}
 	return w.Flush()
 }
@@ -140,10 +154,26 @@ func (c *networkDownCmd) Run(e *env) error {
 	}
 	base, _ := networkBase()
 	sock := filepath.Join(overlay.NetworkDir(base, c.Args[0]), overlay.ControlSocketName)
+	// The overlay of `pouf cluster up` refuses the request itself, naming
+	// the cluster to stop instead.
 	if err := overlay.Down(e.ctx, sock); err != nil {
 		return fmt.Errorf("overlay %q: %w", c.Args[0], err)
 	}
 	return nil
+}
+
+// clusterLive refuses an overlay name that a running `pouf cluster up`
+// owns. Its control socket lives for the whole run, so this also covers a
+// cluster that has not started serving its overlay yet.
+func clusterLive(ctx context.Context, name string) error {
+	base, _ := clusterBase()
+	pctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	var st clusterStatus
+	if overlay.QueryStatus(pctx, filepath.Join(overlay.NetworkDir(base, name), overlay.ControlSocketName), &st) != nil {
+		return nil
+	}
+	return fmt.Errorf("overlay %q belongs to the running cluster %q; join it with --network overlay:%s or stop it with pouf cluster down %s", name, name, name, name)
 }
 
 // overlayAttacher connects to the running overlay daemon NAME. The returned
@@ -155,7 +185,7 @@ func overlayAttacher(ctx context.Context, name string) (qemu.NetworkAttacher, fu
 	base, _ := networkBase()
 	a, err := overlay.NewAttacher(ctx, filepath.Join(overlay.NetworkDir(base, name), overlay.ControlSocketName))
 	if err != nil {
-		return nil, nil, fmt.Errorf("overlay %q is not running (start it with pouf network up): %w", name, err)
+		return nil, nil, fmt.Errorf("overlay %q is not running (start it with pouf network up or pouf cluster up): %w", name, err)
 	}
 	return a, func() {}, nil
 }

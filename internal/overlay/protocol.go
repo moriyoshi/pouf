@@ -8,7 +8,7 @@
 // handshakeTimeout). The request's Op selects the connection's role:
 //
 //	status    one reply, then close
-//	down      one reply, then the daemon stops
+//	down      one reply, then the daemon stops (refused for a cluster's overlay)
 //	session   reply with the lease, then a long-lived stream: the client sends
 //	          "start" lines, the daemon sends event lines. Closing the stream
 //	          detaches the port; it is the lease.
@@ -97,7 +97,8 @@ type Status struct {
 	MTU      uint16                 `json:"mtu"`
 	PID      int                    `json:"pid"`
 	Socket   string                 `json:"socket"`
-	Egress   string                 `json:"egress"` // "denied" or the egress label
+	Egress   string                 `json:"egress"`            // "denied" or the egress label
+	Cluster  string                 `json:"cluster,omitempty"` // the owning `pouf cluster up`; empty for `pouf network up`
 	Fabric   network.FabricSnapshot `json:"fabric"`
 }
 

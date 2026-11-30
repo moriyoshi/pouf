@@ -11,7 +11,9 @@ import (
 	"io"
 	"net/netip"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -63,9 +65,17 @@ type Plan struct {
 	// Clock is the normalized top-level clock.
 	Clock string
 
-	// DefaultArgs are defaults.args with paths resolved.
-	DefaultArgs []string
-	Instances   []InstancePlan
+	// DefaultArgs are defaults.args with paths resolved, and
+	// DefaultArgDigests the digests of the files they name.
+	DefaultArgs       []string
+	DefaultArgDigests map[string]string
+	Instances         []InstancePlan
+
+	// defaultCommand is the last --qemu-binary of defaults.args when it is
+	// a bare command name.
+	defaultCommand string
+	// sums caches the digests of the files args name, by path.
+	sums map[string]string
 }
 
 // InstancePlan is one resolved instance.
@@ -94,6 +104,16 @@ type InstancePlan struct {
 	Inputs []InputFile
 	// Files are the file inputs with their digests.
 	Files []FileInput
+	// ArgDigests are the digests of the files that path-valued options in
+	// the instance's own args name, by option value (see
+	// Instance.ArgDigests). A bare --qemu-binary command name has an entry
+	// only when the spec pinned it.
+	ArgDigests map[string]string
+
+	// command is the --qemu-binary the instance runs with when it is a
+	// bare command name, and ownCommand whether its own args set it.
+	command    string
+	ownCommand bool
 
 	src Instance
 }
@@ -221,7 +241,7 @@ func Resolve(spec *Spec, opts Options) (*Plan, error) {
 	if defaultSHA != "" && defaultImage == "" {
 		return nil, fail("defaults.image_sha256 requires defaults.image")
 	}
-	defaultArgs, positional, err := userArgs("defaults.args", defaults.Args, base)
+	defaultArgs, positional, defaultPaths, err := userArgs("defaults.args", defaults.Args, base)
 	if err != nil {
 		return nil, err
 	}
@@ -229,6 +249,10 @@ func Resolve(spec *Spec, opts Options) (*Plan, error) {
 		return nil, fail("defaults.args must not name an image (%q); use defaults.image", positional[0])
 	}
 	p.DefaultArgs = defaultArgs
+	if p.DefaultArgDigests, err = p.argDigests(defaultPaths, defaults.ArgDigests, base); err != nil {
+		return nil, fail("defaults.%v", err)
+	}
+	p.defaultCommand, _ = lastCommand(defaultPaths)
 
 	projectAttrs, err := projectAttributes(spec.Project, p.Provider)
 	if err != nil {
@@ -271,11 +295,19 @@ func resolveInstance(p *Plan, in Instance, at, base string, defaults Defaults, d
 		}
 		ip.IP = addr
 	}
-	args, positional, err := userArgs(at+".args", in.Args, base)
+	args, positional, paths, err := userArgs(at+".args", in.Args, base)
 	if err != nil {
 		return nil, err
 	}
 	ip.UserArgs = args
+	if ip.ArgDigests, err = p.argDigests(paths, in.ArgDigests, base); err != nil {
+		return nil, fail("%v", err)
+	}
+	if command, set := lastCommand(paths); set {
+		ip.command, ip.ownCommand = command, command != ""
+	} else {
+		ip.command = p.defaultCommand
+	}
 	if len(positional) > 1 {
 		return nil, fail("args name %d images; give one image", len(positional))
 	}
@@ -427,17 +459,27 @@ func resolveInstance(p *Plan, in Instance, at, base string, defaults Defaults, d
 	return ip, nil
 }
 
+// pathArg is a path-valued option of a spec's args.
+type pathArg struct {
+	flag string
+	// value is the resolved path, or a bare command name.
+	value string
+	// command marks a bare command name, which the run looks up in PATH.
+	command bool
+}
+
 // userArgs resolves the paths of a spec's args and splits off positional
-// arguments (images). Options the spec owns are rejected.
-func userArgs(at string, args []string, base string) (flags, positional []string, err error) {
+// arguments (images) and the path-valued options. Options the spec owns are
+// rejected.
+func userArgs(at string, args []string, base string) (flags, positional []string, paths []pathArg, err error) {
 	tokens, err := vmcli.ScanArgs(args)
 	if err != nil {
-		return nil, nil, fmt.Errorf("cluster spec: %s: %w", at, err)
+		return nil, nil, nil, fmt.Errorf("cluster spec: %s: %w", at, err)
 	}
 	var kept []vmcli.ArgToken
 	for _, t := range tokens {
 		if why, ok := keyOwned[t.Flag]; ok {
-			return nil, nil, fmt.Errorf("cluster spec: %s: --%s %s in a version %d spec", at, t.Flag, why, Version)
+			return nil, nil, nil, fmt.Errorf("cluster spec: %s: --%s %s in a version %d spec", at, t.Flag, why, Version)
 		}
 		if t.HasValue {
 			t.Value = vmcli.ResolvePath(t.Path, t.Value, base)
@@ -446,9 +488,132 @@ func userArgs(at string, args []string, base string) (flags, positional []string
 			positional = append(positional, t.Value)
 			continue
 		}
+		if t.Path != cliconfig.NotPath && t.HasValue {
+			// An empty value unsets the option; it names no file, but a
+			// later --qemu-binary= still replaces an earlier command.
+			paths = append(paths, pathArg{flag: t.Flag, value: t.Value,
+				command: t.Path == cliconfig.PathIfSlash && !strings.Contains(t.Value, "/")})
+		}
 		kept = append(kept, t)
 	}
-	return vmcli.FormatArgs(kept), positional, nil
+	return vmcli.FormatArgs(kept), positional, paths, nil
+}
+
+// commandFlag is the one path-valued option whose value may be a bare
+// command name.
+const commandFlag = "qemu-binary"
+
+// lastCommand returns the --qemu-binary that paths finally set, if it is a
+// bare command name, and whether paths set --qemu-binary at all.
+func lastCommand(paths []pathArg) (command string, set bool) {
+	for _, a := range paths {
+		if a.flag == commandFlag {
+			command, set = "", true
+			if a.command {
+				command = a.value
+			}
+		}
+	}
+	return command, set
+}
+
+// argDigests digests every file that a path-valued option of args names
+// and checks the spec's pins (arg_digests) against them. A pin's key is an
+// option's value, resolved like the option; a bare command name is looked
+// up in PATH the way the runner looks up its QEMU binary, and is digested
+// only when pinned. Errors are prefixed for the "args" or "arg_digests" key
+// that they concern.
+func (p *Plan) argDigests(paths []pathArg, pins map[string]string, base string) (map[string]string, error) {
+	out := map[string]string{}
+	named := map[string]pathArg{}
+	for _, a := range paths {
+		if a.value == "" {
+			continue
+		}
+		if _, ok := named[a.value]; !ok {
+			named[a.value] = a
+		}
+		if a.command {
+			continue
+		}
+		sum, err := p.fileSHA256(a.value)
+		if err != nil {
+			return nil, fmt.Errorf("args: --%s: %w", a.flag, err)
+		}
+		out[a.value] = sum
+	}
+	keys := make([]string, 0, len(pins))
+	for k := range pins {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	byTarget := map[string]string{}
+	for _, k := range keys {
+		a, ok := named[k]
+		if !ok && k != "" {
+			a, ok = named[vmcli.ResolvePath(cliconfig.PathAlways, k, base)]
+			ok = ok && !a.command
+		}
+		if !ok {
+			return nil, fmt.Errorf("arg_digests: %q is not the value of a path-valued option in args (images are pinned by image_sha256)", k)
+		}
+		if prev, dup := byTarget[a.value]; dup {
+			return nil, fmt.Errorf("arg_digests: %q and %q both pin %s", prev, k, a.value)
+		}
+		byTarget[a.value] = k
+		want := strings.ToLower(pins[k])
+		if b, err := hex.DecodeString(want); err != nil || len(b) != sha256.Size {
+			return nil, fmt.Errorf("arg_digests: %q must be 64 hexadecimal digits", k)
+		}
+		shown, got := a.value, out[a.value]
+		if a.command {
+			bin, err := lookCommand(a.value)
+			if err != nil {
+				return nil, fmt.Errorf("args: --%s %s: %w", a.flag, a.value, err)
+			}
+			if got, err = p.fileSHA256(bin); err != nil {
+				return nil, fmt.Errorf("args: --%s %s: %w", a.flag, a.value, err)
+			}
+			shown = fmt.Sprintf("%s (%s)", a.value, bin)
+			out[a.value] = got
+		}
+		if got != want {
+			return nil, fmt.Errorf("args: --%s %s has SHA-256 %s, but arg_digests pins %s; the input changed", a.flag, shown, got, want)
+		}
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
+}
+
+// fileSHA256 is FileSHA256, reading each file once per plan.
+func (p *Plan) fileSHA256(path string) (string, error) {
+	if sum, ok := p.sums[path]; ok {
+		return sum, nil
+	}
+	sum, err := FileSHA256(path)
+	if err != nil {
+		return "", err
+	}
+	if p.sums == nil {
+		p.sums = map[string]string{}
+	}
+	p.sums[path] = sum
+	return sum, nil
+}
+
+// lookCommand finds a bare command name the way the runner finds its QEMU
+// binary: in PATH, made absolute, with symbolic links resolved.
+func lookCommand(name string) (string, error) {
+	path, err := exec.LookPath(name)
+	if err != nil {
+		return "", err
+	}
+	if path, err = filepath.Abs(path); err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(path)
 }
 
 func projectAttributes(pr *Project, provider string) (map[string]string, error) {

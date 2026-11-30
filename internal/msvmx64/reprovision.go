@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"pouf/internal/image"
+	"pouf/internal/report"
+	"pouf/internal/repro"
 	"pouf/internal/verify"
 )
 
@@ -34,6 +36,12 @@ func reprovision(ctx context.Context, c Config, run func(context.Context, Config
 	if err != nil {
 		return result, err
 	}
+	if err = c.checkSourceDigest(original, &result); err != nil {
+		return result, err
+	}
+	// The pinned digest applies to the source only, checked once here.
+	digestChecks := result.Checks
+	c.ImageSHA256 = ""
 	dir, err := os.MkdirTemp("", "pouf-msvm-reprovision-")
 	if err != nil {
 		return result, err
@@ -84,6 +92,9 @@ func reprovision(ctx context.Context, c Config, run func(context.Context, Config
 	second.VerifyReprovisioning = false
 	second.ReprovisionUserData, second.ReprovisionCommands = nil, nil
 	second.VerifyProvisioning = true
+	// The fresh instance always derives its own VM ID from the seed, even
+	// when --instance-id pinned the first.
+	second.InstanceID, second.identityKind = "", repro.KindReprovisionedInstanceID
 	second.rebootSigner, second.previousSigner, second.previousVMID = secondKey, firstKey, initial.VMID
 	second.AssertCommands = append(append([]string(nil), c.AssertCommands...), c.ReprovisionCommands...)
 	if c.ReprovisionUserData != nil {
@@ -94,6 +105,7 @@ func reprovision(ctx context.Context, c Config, run func(context.Context, Config
 	result = reprovisioned
 	result.Scope = "azure-x64-tcg-reprovisioning"
 	result.Reprovisioning = state
+	result.Checks = append(append([]report.Check(nil), digestChecks...), reprovisioned.Checks...)
 	if secondErr != nil {
 		return result, fmt.Errorf("reprovisioned Azure instance: %w", secondErr)
 	}

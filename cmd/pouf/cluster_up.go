@@ -203,6 +203,13 @@ func clusterUp(parent context.Context, c *clusterUpCmd, out, stderr io.Writer) e
 	}
 	defer ctl.Close()
 	u.status.Socket = ctl.SocketPath()
+	// The cluster's overlay is also served as overlay NAME, so it must not
+	// collide with a `pouf network up` daemon of that name.
+	nbase, ntrusted := networkBase()
+	if err := networkOverlayLive(parent, nbase, s.spec.Overlay); err != nil {
+		s.cleanup()
+		return err
+	}
 
 	// The VMs and the fabric outlive Ctrl-C so that they stop gracefully;
 	// kill cancels them once the stop timeout has passed.
@@ -214,11 +221,30 @@ func clusterUp(parent context.Context, c *clusterUpCmd, out, stderr io.Writer) e
 		return err
 	}
 	defer cf.close()
+	// Serve the fabric through the overlay daemon protocol, so that
+	// `pouf network ls` lists it and `pouf run --network overlay:NAME`
+	// joins it. The spec's instance names stay the cluster's.
+	reserved := make([]string, len(s.members))
+	for i, m := range s.members {
+		reserved[i] = m.Name
+	}
+	osrv, err := overlay.NewServer(runCtx, overlay.Config{
+		Name: s.spec.Overlay, Provider: s.spec.Provider, Base: nbase, Trusted: ntrusted,
+		Fabric: cf.fabric, Cluster: s.spec.Overlay, Reserved: reserved,
+	})
+	if err != nil {
+		cf.close()
+		s.cleanup()
+		return err
+	}
+	// Deferred after cf.close, so it runs first: the joined runs detach
+	// before the fabric closes.
+	defer osrv.Close()
 	snap := cf.fabric.Snapshot()
 	u.mu.Lock()
 	u.status.Subnet, u.status.Gateway, u.status.Egress, u.status.State = snap.Subnet, snap.Gateway, snap.Egress, "up"
 	u.mu.Unlock()
-	fmt.Fprintf(stderr, "pouf cluster %s (%s, subnet %s, egress %s): control socket %s\n", s.spec.Overlay, s.spec.Provider, snap.Subnet, snap.Egress, ctl.SocketPath())
+	fmt.Fprintf(stderr, "pouf cluster %s (%s, subnet %s, egress %s): control socket %s; overlay %s joinable at %s\n", s.spec.Overlay, s.spec.Provider, snap.Subnet, snap.Egress, ctl.SocketPath(), s.spec.Overlay, osrv.SocketPath())
 
 	attacher := qemu.FabricAttacher(cf.fabric)
 	release := make(chan struct{})
@@ -331,6 +357,10 @@ func clusterUp(parent context.Context, c *clusterUpCmd, out, stderr io.Writer) e
 			stopping = true
 		}
 	}
+	// Runs that joined the overlay from other processes are detached as
+	// when a `pouf network up` daemon stops: their sessions end and their
+	// runs see the overlay go away.
+	osrv.Close()
 	if stopping {
 		u.mu.Lock()
 		u.status.State = "stopping"
@@ -359,6 +389,22 @@ func clusterUp(parent context.Context, c *clusterUpCmd, out, stderr io.Writer) e
 	}
 	rep, _ := composeOverlayReport(s.spec, cf.fabric.Snapshot(), results)
 	return s.finish(cf, rep, results, upVerdict(results), out)
+}
+
+// networkOverlayLive refuses an overlay name that a `pouf network up`
+// daemon under base serves.
+func networkOverlayLive(ctx context.Context, base, name string) error {
+	sock := filepath.Join(overlay.NetworkDir(base, name), overlay.ControlSocketName)
+	pctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	st, err := overlay.Ping(pctx, sock)
+	if err != nil {
+		return nil
+	}
+	if st.Cluster != "" {
+		return fmt.Errorf("overlay %q is already served by cluster %q (%s)", name, st.Cluster, sock)
+	}
+	return fmt.Errorf("overlay %q is already running as pouf network up (pid %d, %s); stop it with pouf network down %s or rename the spec's overlay", name, st.PID, sock, name)
 }
 
 // errNotVerified marks a held instance whose --timeout ended its run

@@ -177,6 +177,8 @@ Each run's `report.json` gains an `invocation` object with:
 
 A run can therefore be repeated without the original files. With `seed`, `instance-id`, `clock` and `image-sha256` (valid config keys, for example `seed = "lab-1"` in a profile), the recorded options, the seed and `image.sha256` reproduce a run's instance and SMBIOS identity and its RTC start.
 
+The `[msvm]` and `[msvm-x64]` sections accept `seed`, `instance-id`, `clock` and `image-sha256`. Their results use the same field names (`invocation.seed`, `seed_source`, `reproduce`, `instance_id`, `identity_source`, `clock`, `checks`), and `source_sha256` plays the role of `image.sha256`.
+
 Derivation: HMAC-SHA256 keyed by the seed over `"pouf-identity-v1\0" + provider + "\0" + kind + "\0" + instance-name`. `kind` is `instance-id`, or `reprovisioned-instance-id` for a reprovisioning run's second instance. EC2 takes the first 17 hex digits, GCE the first 8 bytes as a nonzero big-endian integer, and Azure the first 16 bytes as a version-4 UUID.
 `--ssh-key` and `--user-data` paths are recorded, but file contents never
 are.

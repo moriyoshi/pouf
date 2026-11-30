@@ -14,6 +14,7 @@ import (
 
 	"pouf/internal/cliconfig"
 	"pouf/internal/clikit"
+	"pouf/internal/repro"
 )
 
 type options struct {
@@ -34,6 +35,7 @@ type options struct {
 	memory, cpus, resourceDiskMiB, diskSizeMiB  int
 	timeout                                     time.Duration
 	serialSendDelay                             time.Duration
+	pins                                        repro.Pins
 }
 
 // Command is the kong grammar of the MSVM serial-check command. It is shared
@@ -65,6 +67,10 @@ type Command struct {
 	MemoryMiB              int           `name:"memory-mib" default:"768" help:"guest memory in MiB (128-3072)"`
 	DiskSizeMiB            int           `name:"disk-size-mib" help:"grow the disposable OS disk to this size in MiB"`
 	ResourceDiskMiB        int           `name:"resource-disk-mib" help:"optional empty, disposable Azure resource disk in MiB (0-1048576)"`
+	Seed                   string        `name:"seed" placeholder:"STRING" help:"derive the Azure VM ID from this seed unless --instance-id is set (1-256 bytes of text, used verbatim as an HMAC key); default: a random seed recorded in the result"`
+	InstanceID             string        `name:"instance-id" help:"explicit Azure VM ID, a lowercase UUID (overrides --seed)"`
+	Clock                  string        `name:"clock" placeholder:"RFC3339" help:"start the guest wall clock (firmware EFI time and time synchronization) at this time, for example 2026-11-30T00:00:00Z (whole seconds; guest time still advances)"`
+	ImageSHA256            string        `name:"image-sha256" placeholder:"HEX" help:"required SHA-256 of the source image; a mismatch fails the run before the guest starts"`
 	Timeout                time.Duration `name:"timeout" default:"5m" help:"overall boot deadline"`
 }
 
@@ -127,6 +133,11 @@ func (c *Command) Execute(ctx context.Context, stdout, stderr io.Writer) error {
 	if opts.verifyAgentGoalState && !opts.verifyProvisioning {
 		return errors.New("verify-agent-goal-state requires provisioning verification")
 	}
+	pins, err := repro.Pins{Seed: c.Seed, InstanceID: c.InstanceID, Clock: c.Clock, ImageSHA256: c.ImageSHA256}.Normalize("azure")
+	if err != nil {
+		return err
+	}
+	opts.pins = pins
 	if (opts.serialSendAfter == "") != (opts.serialSend == "") || len(opts.serialSendAfter) > 4096 || len(opts.serialSend) > 4096 || opts.serialSendDelay < 0 || opts.serialSendDelay > time.Minute || opts.serialSendDelay > 0 && opts.serialSend == "" {
 		return errors.New("serial-send and serial-send-after must both be present and at most 4096 bytes; delay must be between zero and one minute")
 	}

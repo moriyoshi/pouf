@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -899,5 +900,40 @@ func TestLegacyNetworkIsFabricSlotZero(t *testing.T) {
 	s := n.Snapshot()
 	if s.GuestIP != GuestIP || s.GuestMAC != GuestMAC || n.att.slot != 0 || len(n.fabric.Snapshot().Attachments) != 1 {
 		t.Fatalf("legacy network: %+v", s)
+	}
+}
+
+// TestFabricDNSKeepsReservedAndDetachedNames: a name resolves from its
+// reservation until the fabric closes, so instances of a run-to-completion
+// cluster can resolve a peer that already finished (or has not attached
+// yet); unknown names are still NXDOMAIN.
+func TestFabricDNSKeepsReservedAndDetachedNames(t *testing.T) {
+	f := newTestFabric(t, FabricConfig{})
+	a := attachTestPort(t, f, AttachConfig{Name: "alpha"}, true)
+	b := attachTestPort(t, f, AttachConfig{Name: "beta"}, true)
+	reserved, err := f.Reserve("gamma", netip.Addr{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ip, rcode := a.dns("gamma.pouf.internal."); rcode != dnsmessage.RCodeSuccess || !ip.Equal(net.IP(reserved.AsSlice())) {
+		t.Fatalf("reserved name: %v %v, want %s", ip, rcode, reserved)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), liveness)
+	defer cancel()
+	if err := b.att.WaitGuest(ctx); err != nil {
+		t.Fatal(err)
+	}
+	bip := b.att.IP()
+	_ = b.conn.Close() // beta's QEMU goes away: the port detaches.
+	select {
+	case <-b.att.Errors():
+	case <-ctx.Done():
+		t.Fatal("beta did not detach")
+	}
+	if ip, rcode := a.dns("beta.pouf.internal."); rcode != dnsmessage.RCodeSuccess || !ip.Equal(net.ParseIP(bip)) {
+		t.Fatalf("detached name: %v %v, want %s", ip, rcode, bip)
+	}
+	if ip, rcode := a.dns("nobody.pouf.internal."); rcode != dnsmessage.RCodeNameError || ip != nil {
+		t.Fatalf("unknown name: %v %v", ip, rcode)
 	}
 }

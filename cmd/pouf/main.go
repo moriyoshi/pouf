@@ -219,6 +219,10 @@ type msvmX64Cmd struct {
 	SerialSend               clikit.List   `name:"serial-send" placeholder:"VALUE" help:"literal serial input; repeat in order"`
 	AssertCommand            clikit.List   `name:"assert-command" placeholder:"VALUE" help:"guest command to verify after provisioning; repeatable"`
 	AssertReprovisionCommand clikit.List   `name:"assert-reprovision-command" placeholder:"VALUE" help:"additional guest command for the fresh instance; repeatable"`
+	Seed                     string        `name:"seed" placeholder:"STRING" help:"derive the Azure VM ID from this seed unless --instance-id is set (1-256 bytes of text, used verbatim as an HMAC key); default: a random seed recorded in the result"`
+	InstanceID               string        `name:"instance-id" help:"explicit Azure VM ID, a lowercase UUID (overrides --seed; with --verify-reprovisioning the first instance only)"`
+	Clock                    string        `name:"clock" placeholder:"RFC3339" help:"start the guest RTC at this time, for example 2026-11-30T00:00:00Z (whole seconds; guest time still advances)"`
+	ImageSHA256              string        `name:"image-sha256" placeholder:"HEX" help:"required SHA-256 of the source image; a mismatch fails the run before the guest starts"`
 	Timeout                  time.Duration `name:"timeout" default:"5m" help:"overall boot deadline"`
 }
 
@@ -230,6 +234,7 @@ func (c *msvmX64Cmd) Run(e *env) error {
 	cfg.ProvisioningMedia, cfg.VerifyKVP, cfg.VerifyGuestNetwork = c.ProvisioningMedia, c.VerifyKVP, c.VerifyGuestNetwork
 	cfg.VerifyProvisioning, cfg.VerifyReprovisioning, cfg.TimeSync = c.VerifyProvisioning, c.VerifyReprovisioning, c.TimeSync
 	cfg.ShutdownService, cfg.VerifyShutdown, cfg.AdminUser = c.ShutdownService, c.VerifyShutdown, c.AdminUser
+	cfg.Seed, cfg.InstanceID, cfg.Clock, cfg.ImageSHA256 = c.Seed, c.InstanceID, c.Clock, c.ImageSHA256
 	return runMSVMX64(e, cfg, c)
 }
 

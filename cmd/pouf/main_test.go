@@ -73,6 +73,64 @@ func TestMSVMX64NVMeBootCLI(t *testing.T) {
 	}
 }
 
+// Both MSVM runners take pouf run's reproducibility options as flags and as
+// keys of their config sections, validate them before any VM work, and
+// record the seed and clock with pouf run's field names.
+func TestMSVMReproducibilityOptions(t *testing.T) {
+	for _, cmd := range []string{"msvm", "msvm-x64"} {
+		var help bytes.Buffer
+		if err := run(context.Background(), []string{cmd, "--help"}, &help, &bytes.Buffer{}); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"--seed", "--instance-id", "--clock", "--image-sha256"} {
+			if !strings.Contains(help.String(), name) {
+				t.Errorf("%s help lacks %s", cmd, name)
+			}
+		}
+		base := []string{cmd, "--no-user-config", "--image", "missing", "--firmware", "missing", "--expect-serial", "ready"}
+		for _, tc := range []struct {
+			args []string
+			want string
+		}{
+			{[]string{"--seed", "a\nb"}, "--seed"},
+			{[]string{"--instance-id", "i-0123abcd"}, "Azure --instance-id"},
+			{[]string{"--instance-id", "CD593F1F-B307-4477-BB4E-E9143C8892FB"}, "Azure --instance-id"},
+			{[]string{"--clock", "2030-01-01"}, "--clock"},
+			{[]string{"--image-sha256", "abc"}, "--image-sha256"},
+		} {
+			err := run(context.Background(), append(append([]string(nil), base...), tc.args...), &bytes.Buffer{}, &bytes.Buffer{})
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("%s %v: %v, want %q", cmd, tc.args, err, tc.want)
+			}
+		}
+		dir := t.TempDir()
+		f := writeFile(t, dir, "bad.toml", "["+cmd+"]\nimage = \"missing\"\nfirmware = \"missing\"\nexpect-serial = \"ready\"\nseed = \"lab\"\ninstance-id = \"cd593f1f-b307-4477-bb4e-e9143c8892fb\"\nclock = \"2030-01-01T00:00:00Z\"\nimage-sha256 = \"zz\"\n")
+		if err := run(context.Background(), []string{cmd, "--no-user-config", "--config", f}, &bytes.Buffer{}, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "--image-sha256") {
+			t.Errorf("%s: configured image-sha256 must be validated: %v", cmd, err)
+		}
+	}
+	// msvm-x64 records the configured seed and normalized clock even when
+	// the run fails validation later.
+	dir := t.TempDir()
+	f := writeFile(t, dir, "x.toml", "[msvm-x64]\nseed = \"lab\"\nclock = \"2030-01-01T09:00:00+09:00\"\n")
+	var output bytes.Buffer
+	err := run(context.Background(), []string{"msvm-x64", "--no-user-config", "--config", f}, &output, &bytes.Buffer{})
+	var result struct {
+		Invocation struct {
+			Seed       string `json:"seed"`
+			SeedSource string `json:"seed_source"`
+			Reproduce  string `json:"reproduce"`
+		} `json:"invocation"`
+		Clock string `json:"clock"`
+	}
+	if err == nil || !strings.Contains(err.Error(), "image, firmware") || json.Unmarshal(output.Bytes(), &result) != nil {
+		t.Fatalf("x64 config: %v: %s", err, output.String())
+	}
+	if result.Invocation.Seed != "lab" || result.Invocation.SeedSource != "flag" || result.Invocation.Reproduce == "" || result.Clock != "2030-01-01T00:00:00Z" {
+		t.Fatalf("x64 reproducibility record: %+v", result)
+	}
+}
+
 func TestMSVMX64NVMeBootCLIIntegration(t *testing.T) {
 	if os.Getenv("POUF_TEST_MSVM_X64_EFI_PCI_PROBE") != "1" {
 		t.Skip("set POUF_TEST_MSVM_X64_EFI_PCI_PROBE and firmware/QEMU/plugin paths")
