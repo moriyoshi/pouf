@@ -39,6 +39,7 @@ func TestOverlayConfig(t *testing.T) {
 		"bad overlay name":   func(c *Config) { c.Network = "overlay:-lab" },
 		"empty overlay":      func(c *Config) { c.Network = "overlay:" },
 		"ena vfio":           func(c *Config) { c.NetworkDevice = "ena-vfio" },
+		"gvnic vfio":         func(c *Config) { c.NetworkDevice = "gvnic-vfio" },
 		"azure tcg plugin":   func(c *Config) { c.AzureARM64TCGPlugin = "/tmp/plugin.so" },
 		"name without overlay": func(c *Config) {
 			c.Network = "isolated"
@@ -48,6 +49,19 @@ func TestOverlayConfig(t *testing.T) {
 		change(&c)
 		if _, err := c.Normalize(); err == nil {
 			t.Errorf("%s: accepted %+v", name, c)
+		}
+	}
+	// The vfio-user NICs and the TCG plugin take the lease MAC but remain
+	// rejected until an overlay guest run validates them.
+	for _, change := range []func(*Config){
+		func(c *Config) { c.NetworkDevice = "ena-vfio" },
+		func(c *Config) { c.NetworkDevice = "gvnic-vfio" },
+		func(c *Config) { c.AzureARM64TCGPlugin = "/tmp/plugin.so" },
+	} {
+		c := base
+		change(&c)
+		if _, err := c.Normalize(); err == nil || !strings.Contains(err.Error(), "no overlay guest run has validated them") {
+			t.Errorf("unvalidated overlay NIC path: %v", err)
 		}
 	}
 	plain, err := (Config{Arch: "amd64", Boot: "bios", Accel: "tcg", MemoryMiB: 128, CPUs: 1}).Normalize()

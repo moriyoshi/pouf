@@ -6,7 +6,10 @@ package(default_visibility = ["//visibility:public"])
 
 go_library(
     name = "vmcli",
-    srcs = ["vmcli.go"],
+    srcs = [
+        "args.go",
+        "vmcli.go",
+    ],
     importpath = "pouf/internal/vmcli",
     deps = [
         "//internal/cliconfig",
@@ -24,7 +27,10 @@ go_library(
 
 go_test(
     name = "vmcli_test",
-    srcs = ["vmcli_test.go"],
+    srcs = [
+        "args_test.go",
+        "vmcli_test.go",
+    ],
     embed = [":vmcli"],
     deps = ["//internal/cliconfig"],
 )

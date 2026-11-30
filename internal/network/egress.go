@@ -39,6 +39,7 @@ type egressState struct {
 	f        *Fabric
 	cfg      *EgressConfig
 	label    string
+	never    []deniedRange // the never-allow set, with the fabric's subnet
 	dns      []netip.AddrPort
 	trace    *traceWriter
 	dnsSlots chan struct{}
@@ -72,7 +73,7 @@ func newEgress(f *Fabric, cfg *EgressConfig) *egressState {
 	if c.maxUDP <= 0 {
 		c.maxUDP = egressMaxUDP
 	}
-	e := &egressState{f: f, cfg: &c, label: c.label(), dns: c.DNS, dnsSlots: make(chan struct{}, 64)}
+	e := &egressState{f: f, cfg: &c, label: c.label(), never: neverAllowIn(f.addr.subnet), dns: c.DNS, dnsSlots: make(chan struct{}, 64)}
 	if len(e.dns) == 0 {
 		path := c.resolvConf
 		if path == "" {
@@ -146,13 +147,13 @@ func (e *egressState) verdict(dst netip.Addr) (bool, string) {
 	if err != nil {
 		return false, "host interface listing failed"
 	}
-	return egressVerdict(dst, e.cfg.Allow, host)
+	return egressVerdictIn(e.never, dst, e.cfg.Allow, host)
 }
 
 // egressRoute hands an off-subnet unicast IPv4 frame to the services stack.
 // It reports whether it consumed the frame; ICMP is never relayed.
 func (f *Fabric) egressRoute(frame, ip []byte, dst [6]byte) bool {
-	if f.egress == nil || !offSubnetUnicast(ip[16:20]) || ip[9] == 1 {
+	if f.egress == nil || !f.offSubnetUnicast(ip[16:20]) || ip[9] == 1 {
 		return false
 	}
 	if dst != gatewayMACKey && !bytes.Equal(dst[:], f.proxyMAC()) {
@@ -166,11 +167,11 @@ func (f *Fabric) egressRoute(frame, ip []byte, dst [6]byte) bool {
 
 // offSubnetUnicast reports whether a destination is outside the overlay
 // subnet and could be unicast (not multicast, reserved or this-network).
-func offSubnetUnicast(ip []byte) bool {
+func (f *Fabric) offSubnetUnicast(ip []byte) bool {
 	if ip[0] == 0 || ip[0] >= 224 {
 		return false
 	}
-	return !(ip[0] == 10 && ip[1] == 0 && ip[2] == 2)
+	return !f.addr.subnet.Contains(netip.AddrFrom4([4]byte(ip)))
 }
 
 // legacyAdmit filters frames of the one-guest network when egress is on. The
@@ -201,7 +202,7 @@ func (e *egressState) attachmentFor(id stack.TransportEndpointID) (*Attachment, 
 	// services stack's own traffic looping back in promiscuous mode (for
 	// example its broadcast DHCP replies). Neither is relayed, counted or
 	// traced.
-	if !egressFlowDestination(dst.Addr()) || e.f.isServiceIP(id.RemoteAddress.AsSlice()) {
+	if !e.f.egressFlowDestination(dst.Addr()) || e.f.isServiceIP(id.RemoteAddress.AsSlice()) {
 		return nil, dst
 	}
 	return e.f.attachmentByIP(net.IP(id.RemoteAddress.AsSlice())), dst
@@ -210,8 +211,8 @@ func (e *egressState) attachmentFor(id stack.TransportEndpointID) (*Attachment, 
 // egressFlowDestination reports whether dst can be the destination of a
 // guest flow: not the limited broadcast, the overlay subnet's broadcast or a
 // multicast group.
-func egressFlowDestination(dst netip.Addr) bool {
-	return dst != netip.AddrFrom4([4]byte{255, 255, 255, 255}) && dst != netip.AddrFrom4([4]byte{10, 0, 2, 255}) && !dst.IsMulticast()
+func (f *Fabric) egressFlowDestination(dst netip.Addr) bool {
+	return dst != netip.AddrFrom4([4]byte{255, 255, 255, 255}) && dst != f.addr.broadcast() && !dst.IsMulticast()
 }
 
 // flowTrace is one egress.jsonl record.

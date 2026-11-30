@@ -23,6 +23,12 @@ func dnsReply(query []byte, metadata bool, provider string) []byte {
 // which guest.pouf.internal and pouf.local resolve to; lookup resolves
 // <label>.pouf.internal for attachment names and may be nil.
 func dnsReplyFor(query []byte, metadata bool, provider string, requester net.IP, lookup func(label string) net.IP) []byte {
+	return dnsReplyIn(query, metadata, provider, net.ParseIP(GatewayIP), requester, lookup)
+}
+
+// dnsReplyIn is dnsReplyFor on a subnet whose gateway (gateway.pouf.internal)
+// is gateway.
+func dnsReplyIn(query []byte, metadata bool, provider string, gateway, requester net.IP, lookup func(label string) net.IP) []byte {
 	var request dnsmessage.Message
 	if err := request.Unpack(query); err != nil || request.Header.Response {
 		return nil
@@ -41,7 +47,7 @@ func dnsReplyFor(query []byte, metadata bool, provider string, requester net.IP,
 		var ip net.IP
 		switch strings.ToLower(q.Name.String()) {
 		case "gateway.pouf.internal.":
-			ip = net.ParseIP(GatewayIP)
+			ip = gateway
 		case "guest.pouf.internal.", "pouf.local.":
 			ip = requester
 		case "metadata.google.internal.", "metadata.":
@@ -107,13 +113,13 @@ func (f *Fabric) serveDNSUDP(conn *gonet.UDPConn) {
 			continue
 		}
 		att.queries.Add(1)
-		answer := dnsReplyFor(buf[:size], f.cfg.Metadata, f.cfg.Provider, att.ip, f.lookupName)
+		answer := dnsReplyIn(buf[:size], f.cfg.Metadata, f.cfg.Provider, f.gatewayIP, att.ip, f.lookupName)
 		if answer == nil {
 			continue
 		}
 		// The guest chooses the source address. A reply that the private
 		// network cannot route is a guest packet to drop, not a host failure.
-		if !guestReplyRoutable(udpPeer.IP) {
+		if !f.guestReplyRoutable(udpPeer.IP) {
 			att.unroutable.Add(1)
 			continue
 		}
@@ -163,7 +169,7 @@ func (f *Fabric) dnsTCPConn(conn net.Conn) {
 			return
 		}
 		att.queries.Add(1)
-		answer := dnsReplyFor(query, f.cfg.Metadata, f.cfg.Provider, att.ip, f.lookupName)
+		answer := dnsReplyIn(query, f.cfg.Metadata, f.cfg.Provider, f.gatewayIP, att.ip, f.lookupName)
 		if answer == nil {
 			return
 		}

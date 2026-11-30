@@ -263,3 +263,88 @@ func TestNegotiationTimeoutRetriesBoundedAndValidated(t *testing.T) {
 		t.Fatal("malformed late reply accepted")
 	}
 }
+
+// A tracked power-off request reports its own timeout from the device's
+// deadline, keeps failing after a valid late reply (which is counted), and
+// ignores earlier negotiation timeouts; a timely reply is acknowledged.
+func TestTrackedPowerOffOutcome(t *testing.T) {
+	t.Run("timeout then late reply", func(t *testing.T) {
+		now := time.Unix(1700000000, 0)
+		d, m, s := negotiated(t, &now)
+		req, err := d.TrackPowerOff()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Step(); err != nil || len(m.sent) != 2 {
+			t.Fatalf("power-off request: %v", err)
+		}
+		now = now.Add(RequestTimeout - time.Nanosecond)
+		if _, err := s.Step(); err != nil || req.Err(d.Snapshot()) != nil || req.Acknowledged(d.Snapshot()) {
+			t.Fatalf("outcome before the deadline: %v %+v", err, d.Snapshot())
+		}
+		now = now.Add(time.Nanosecond)
+		if _, err := s.Step(); err != nil {
+			t.Fatal(err)
+		}
+		snap := d.Snapshot()
+		if !errors.Is(req.Err(snap), ErrRequestTimedOut) || req.Acknowledged(snap) {
+			t.Fatalf("timeout not reported at the device deadline: %+v", snap)
+		}
+		m.replies = []vmbus.Packet{reply(m.sent[1])}
+		if _, err := s.Step(); err != nil {
+			t.Fatal(err)
+		}
+		snap = d.Snapshot()
+		if snap.LateReplies != 1 || !errors.Is(req.Err(snap), ErrRequestTimedOut) || req.Acknowledged(snap) {
+			t.Fatalf("late reply changed the outcome or was not counted: %+v", snap)
+		}
+	})
+	t.Run("timely reply after earlier negotiation timeout", func(t *testing.T) {
+		now := time.Unix(1700000000, 0)
+		d := NewDevice()
+		m := &mockTransport{info: vmbus.ChannelInfo{Open: true, Generation: 1}}
+		s := &session{device: d, bus: m, channel: 2, generation: 1, clock: func() time.Time { return now }}
+		if _, err := s.Step(); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(timeout)
+		if _, err := s.Step(); err != nil || len(m.sent) != 2 || d.Snapshot().Timeouts != 1 {
+			t.Fatalf("negotiation retry: %v %+v", err, d.Snapshot())
+		}
+		m.replies = []vmbus.Packet{reply(m.sent[1])}
+		if _, err := s.Step(); err != nil || !d.Snapshot().Active {
+			t.Fatalf("negotiation: %v", err)
+		}
+		req, err := d.TrackPowerOff()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if req.Err(d.Snapshot()) != nil {
+			t.Fatal("earlier negotiation timeout attributed to the request")
+		}
+		if _, err := s.Step(); err != nil || len(m.sent) != 3 {
+			t.Fatalf("power-off request: %v", err)
+		}
+		m.replies = []vmbus.Packet{reply(m.sent[2])}
+		now = now.Add(timeout / 2)
+		if _, err := s.Step(); err != nil {
+			t.Fatal(err)
+		}
+		if snap := d.Snapshot(); req.Err(snap) != nil || !req.Acknowledged(snap) {
+			t.Fatalf("timely reply not acknowledged: %+v", snap)
+		}
+	})
+	t.Run("busy and not ready", func(t *testing.T) {
+		if _, err := NewDevice().TrackPowerOff(); !errors.Is(err, ErrNotReady) {
+			t.Fatalf("not ready: %v", err)
+		}
+		now := time.Unix(1700000000, 0)
+		d, _, _ := negotiated(t, &now)
+		if _, err := d.TrackPowerOff(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.TrackPowerOff(); !errors.Is(err, ErrBusy) {
+			t.Fatalf("busy: %v", err)
+		}
+	})
+}

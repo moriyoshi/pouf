@@ -79,6 +79,9 @@ for line in f:
             sys.stdout.flush()
     if mode == 'slow-always' and count >= 2:
         continue
+    if mode == 'ready' and count == 1:
+        sys.stdout.write('READY\n')
+        sys.stdout.flush()
     reply(request)
 `
 

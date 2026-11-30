@@ -1324,3 +1324,89 @@ Checks:
 QEMU targets were not rebuilt.
 
 README has a License section. AGENTS.md has a Licensing rule: SPDX headers on new files, and only GPL-2.0-compatible dependencies in the QEMU-linked archives.
+
+## 2026-11-30 — Open TODO decisions
+
+Four open items, done by three agents plus the lead.
+
+- **Bundle license files.** The `pouf msvm-x64` bundle now carries:
+  - `LICENSE-MIT` and `LICENSE-APACHE`;
+  - QEMU's `COPYING`, `COPYING.LIB` and `LICENSE`, extracted from the same pinned `qemu-11.1.3.tar.xz` that `qemu_plugin_tcg` builds. The packager fails if the built tree's copies differ;
+  - a `NOTICE` with the QEMU URL and SHA-256, the pc-bios firmware licenses, the plugin license (MIT OR Apache-2.0, with BSD-3-Clause Go dependencies) and the MSVM license.
+
+  The agent found the bundle's QEMU is stock upstream: pouf's VMBus code is in the separately loaded TCG plugin. Only `//contrib/qemu:qemu` (native KVM VMBus) and the nitro/provider TCG builds link pouf code into QEMU. README "License" was corrected to say exactly that. The packager ran against the real tarball with stub binaries; the bundle itself was not built.
+- **`ic-timeout-reporting` → `ic-timeout-abi`.** ARM64 `pouf msvm --verify-shutdown` fails as soon as its shutdown request passes the device's 10 s request timeout, with `shutdown_error` in the result:
+  - `shutdown.TrackPowerOff` snapshots the counters when the request is accepted.
+  - `PowerOffRequest.Err` compares later state against that snapshot, so negotiation timeouts from before the request are not blamed on it.
+  - A late reply stays failed and is counted in `late_replies`.
+
+  Unit tests cover it and fail without the change; no guest run exercised it. x64 still waits for its deadline, because the c-archive snapshot ABI (five slots) lacks the counters. Time-sync has no verify mode, so nothing waits on it.
+- **`vfio-user-msix-pba-fidelity` (closed as a documented limit).** README states that QEMU 11.1.3 masks vectors that have an eventfd on its own side, so the backend cannot report their pending bit. Delivery happens on unmask. The backend side stays pinned by `TestPendingBitsInMSIXBAR` (ENA, gVNIC) and `TestIRQRelayPendingBARReads`.
+- **`overlay-vfio-and-plugin-mac` (narrowed).**
+  - The ENA/gVNIC vfio-user endpoints get the lease MAC.
+  - The Azure ARM64 TCG plugin (`arm64_hvc_tcg_probe.c`) gains a `mac=` option. It is passed only for a non-default MAC, so one-guest plugin arguments are byte-identical.
+  - No ABI change was needed: `PoufPartitionDevices.mac` already existed.
+  - `Normalize` still rejects these paths on overlays. `TestVFIOUserNICEndpointMAC` (12 cases over a real vfio-user socket) and `TestAzureARM64TCGArgsNICMAC` cover the plumbing. The plugin's `mac=` has not run under QEMU.
+
+Gate: `go vet ./...` and `go test ./...` are clean. Bazel built `arm64_hvc_tcg_probe.so` and `arm64_net_backpressure_test`, and 13 Bazel tests pass (qemu, hyperv/*, msvm bundle and firmware tests, msvmx64). A first Bazel invocation with `//contrib/msvm:all` tried to build the QEMU plugin host from source without the documented `--action_env` settings and failed. That was the invocation's fault, not the change's.
+
+## 2026-11-30 — Overlay subnets, fixed IPs and run pinning
+
+Groundwork for the cluster spec v2 and for reproducible runs.
+
+**Overlay addressing** (`internal/network/addressing.go`):
+- `FabricConfig.Subnet`, a custom IPv4 subnet from /16 to /28. The gateway is the first host address, the provider's reserved addresses are never leased, and lease MACs are `02:00:a:b:c:d`.
+- Reservations: `FabricConfig.Reservations` and `Fabric.Reserve(name, ip)`. With no explicit IP, the next free address is taken in call order, so leases follow reservation order rather than boot timing.
+- The subnet and gateway reach DHCP (router, server ID, option 121 next hops), DNS (`gateway.pouf.internal`), services-stack routing, ARP, the egress "never relay own subnet" rule, snapshots, and metadata: EC2 subnet and VPC CIDR keys, GCE gateway and mask, Azure IMDS subnet.
+- Wiring: `pouf network up --subnet`, e2e `overlay(subnet=)` and `vm(ip=)`. Overlay VMs reserve when they are defined.
+- The default subnet is unchanged byte for byte. Golden SHA-256 digests of DHCP OFFER/ACK, ARP replies and default metadata bodies were computed from a `git archive HEAD` copy and pass against the new code.
+- Before this, `pouf cluster` leases were first-come: two `overlay-gce.star` runs gave `a` .16 then .15.
+
+**Run pinning** (`internal/qemu/identity.go`, flags on `pouf run`/`check` and config keys):
+- `--seed` derives every provider ID by HMAC-SHA256 over provider, kind and instance name. Without it, a random seed is drawn and recorded in `invocation.seed`.
+- `--instance-id`, `--clock` (QEMU `-rtc base=`) and `--image-sha256`; a mismatch fails a required `image-digest` check before QEMU starts.
+- New report fields: `identity_source`, `clock`, `invocation.seed`/`seed_source`/`reproduce`.
+- `pouf msvm` and `msvm-x64` do not take these options yet.
+
+**Guest results** (Debian 12, TCG):
+- `overlay-subnet.star` (EC2 on 172.31.16.0/20: a fixed at .10, b automatic at .4, gateway .1, IMDS `local-ipv4` and `subnet-ipv4-cidr-block`, peer by name) passes on ARM64 and x86-64.
+- Regression after the addressing change, all passing on ARM64: smoke, overlay-two-guests, overlay-gce, egress and overlay-egress (both with `--allow-internet`), and ec2-, gce- and azure-provisioning.
+- New `reproducible.star` passes on ARM64 and x86-64:
+  - IMDS returns the golden seed-derived ID `i-fdb81f22d64e5fa5e`;
+  - the system clock and RTC start at the pinned time;
+  - a wrong digest is refused before boot.
+
+**Finding:** the first `reproducible.star` run pinned 2026-01-02. The kernel set the clock from the RTC (`rtc-efi: setting system clock to 2026-01-02T03:04:12`), but systemd then logged "System time before build time, advancing clock" and moved it to its build time (2026-04-27). A pinned clock earlier than the guest's systemd build time does not hold. The scenario now pins 2030-01-01 and checks `/sys/class/rtc/rtc0/since_epoch` as well; README "Reproducible runs" documents the floor.
+
+Gate: `go vet ./...` and `go test ./...` are clean. Bazel `//internal/qemu:qemu_test`, `//internal/vmcli/...`, `//internal/e2e/...`, `//cmd/pouf:all` and `//cmd/pouf-e2e:all` pass.
+
+## 2026-11-30 — Cluster spec v1, lockfile and `pouf cluster up`
+
+`pouf cluster` takes `version: 1` specs (new package `internal/clusterspec`).
+
+**Spec contents:**
+- Top level: `subnet`, `seed`, `clock`, and `defaults` (image, `image_sha256`, profile, args).
+- GCE `project` attributes and SSH keys, merged into every instance's metadata.
+- Per instance: `ip`, `identity.instance_id`, `clock`, and inline or file inputs (user data, SSH key, startup script, Azure user data, GCE metadata), each optionally digest-pinned.
+- Strict keys, with the error naming the key path. Paths resolve against the spec's directory: `vmcli.ResolveArgPaths` handles path-typed flags inside `args`.
+- Every lease is reserved in spec order before boot, and every image is inspected against its pin.
+
+**Lockfile:** every v1 run writes `report_dir/resolved.yaml`, pass or fail. It is a v1 spec with every chosen value explicit, plus a `resolved` block holding version, spec digest, MACs, QEMU, verdict, `hermetic` and `config_files`. Inline inputs are copied; file inputs keep a path plus digest, never their contents.
+
+**Commands:** `pouf cluster up`, `ls` and `down` keep a cluster running, holding verified instances, behind a control socket under `$XDG_RUNTIME_DIR/pouf/clusters/`. Legacy specs (no `version`) are unchanged. The subcommands are dispatched before kong, because one kong node cannot take both a positional SPEC and subcommands without moving the config section.
+
+**Real-guest checks** (Debian 12 ARM64, TCG, GCE overlay on 10.128.0.0/20, seed `lab-1`):
+- **Run 1:** everything passed except `web`'s `getent hosts db.pouf.internal`. `db` had finished verifying and powered off two seconds earlier (03:34:38, versus the lookup at 03:34:40), and `Fabric.lookupName` answers only for attached instances. That is a property of run-to-completion clusters, not a bug. docs/OVERLAY.md now says to check cross-instance behavior with `cluster up` or e2e scenarios.
+- **Run 2 without the cross-instance asserts, then run 3 from run 2's `resolved.yaml` with `--report-dir`:** both passed. Each instance got the identical IP (web 10.128.0.10 fixed, db 10.128.0.2 automatic), MAC (`02:00:0a:80:00:0a` and `…:02`), GCE instance ID, SMBIOS UUID and serial. The IDs also matched run 1, so the seed derivation is stable across runs.
+- **Guest assertions** confirmed:
+  - inline user data;
+  - the project attribute `team=pouf` and the instance attribute `role`;
+  - the `/32` addresses.
+- **A lockfile with a wrong `image_sha256`** failed in under a second: "has SHA-256 …, but the spec pins …; no VM was started". No report directory was created.
+- **`cluster up`, then `ls`, then `down`:** both instances were verified and held. `ls` showed `web=10.128.0.10,db=10.128.0.2`. `down` stopped them gracefully: both passed with `held-session`, and the reports and lockfile were written.
+- **Ordering fix:** "cluster lab is up" was printed just before the last instance's "verified" line, because the announcement came from inside the state update. Each instance's line is now printed before its update. `TestClusterUpLsDown` asserts that the ready line is last, and it fails with the old order.
+- **Test fix:** `TestResolveArgPaths` failed only under Bazel, which has no `HOME`. It now sets `HOME` itself.
+
+Gate: `go vet ./...` and `go test ./...` are clean. Bazel tests pass for `//internal/clusterspec`, vmcli, overlay, `//cmd/pouf:all`, `//cmd/pouf-e2e:all`, e2e, `qemu_test` and the providers.
+
+A first malformed-digest probe used 64 zeros, which YAML decodes as a number, and got a decode error. The retry with `f…f` exercised the digest check.

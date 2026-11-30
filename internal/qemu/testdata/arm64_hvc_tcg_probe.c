@@ -67,6 +67,33 @@ static bool delayed_probe;
 static bool halt_probe;
 static bool halt_tx_probe;
 static const char *disk_path;
+/* NetVSP MAC: the fixed one-guest MAC unless mac=XX:XX:XX:XX:XX:XX overrides
+ * it with the run's guest NIC MAC (an overlay lease). */
+static uint8_t net_mac[6] = {0x52, 0x54, 0x00, 0x12, 0x34, 0x56};
+static bool net_mac_set;
+static int hex_digit(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+/* Accepts exactly six colon-separated hex octets naming a nonzero unicast MAC.
+ * Characters are read in order, so a short string stops at its NUL. */
+static bool parse_mac(const char *s, uint8_t out[6]) {
+    uint8_t mac[6];
+    for (unsigned int i = 0; i < 6; i++) {
+        int hi = hex_digit(s[3 * i]);
+        if (hi < 0) return false;
+        int lo = hex_digit(s[3 * i + 1]);
+        if (lo < 0) return false;
+        if (s[3 * i + 2] != (i < 5 ? ':' : '\0')) return false;
+        mac[i] = (uint8_t)(hi << 4 | lo);
+    }
+    if (mac[0] & 1) return false;
+    if (!(mac[0] | mac[1] | mac[2] | mac[3] | mac[4] | mac[5])) return false;
+    memcpy(out, mac, sizeof mac);
+    return true;
+}
 typedef struct Site { uint64_t pc, block; unsigned int immediate; bool smc; struct Site *next; } Site;
 static Site *sites;
 static size_t site_count;
@@ -568,9 +595,8 @@ static void init(unsigned int vp, void *unused) {
             devices.disk_serial = serial; devices.disk_serial_size = sizeof serial - 1;
         }
         if (network_mode) {
-            static const uint8_t mac[6] = {0x52, 0x54, 0x00, 0x12, 0x34, 0x56};
             devices.net_ops = &net_ops; devices.net_id[0] = 3;
-            memcpy(devices.mac, mac, sizeof mac);
+            memcpy(devices.mac, net_mac, sizeof net_mac);
         }
         if (kvp_mode) devices.enable_kvp = 1;
         PoufPartitionARM64ClockOps clock = {.abi_version = POUF_PARTITION_ARM64_CLOCK_ABI_VERSION,
@@ -743,8 +769,10 @@ __attribute__((visibility("default"))) int qemu_plugin_install(plugin_id id, con
         else if (!strcmp(argv[i], "halt-probe=on")) halt_probe = true;
         else if (!strcmp(argv[i], "halt-tx=on")) halt_tx_probe = true;
         else if (!strncmp(argv[i], "disk=", 5) && argv[i][5]) disk_path = argv[i] + 5;
+        else if (!strncmp(argv[i], "mac=", 4) && !net_mac_set && parse_mac(argv[i] + 4, net_mac)) net_mac_set = true;
         else return -1;
     }
+    if (net_mac_set && !network_mode) return -1;
     if ((smccc11 || smccc12) && !guest_mode) return -1;
     if (smccc11 && smccc12) return -1;
     if ((disk_path || network_mode || kvp_mode) && !guest_mode) return -1;

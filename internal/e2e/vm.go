@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -60,12 +61,16 @@ type vmValue struct {
 	cancel         context.CancelFunc
 }
 
-// bVM implements vm(name, image, args, profile, config, overlay).
+// bVM implements vm(name, image, args, profile, config, overlay, ip).
+//
+// A vm on an overlay reserves its lease when it is defined: ip if given,
+// otherwise the overlay's next free address. Leases therefore follow the
+// definition order, whatever order the vms are started in.
 func (h *Harness) bVM(args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
-	var name, imagePath, profile string
+	var name, imagePath, profile, ipS string
 	var argsV, configV starlark.Value
 	var ovV starlark.Value = starlark.None
-	if err := starlark.UnpackArgs("vm", args, kwargs, "name", &name, "image", &imagePath, "args?", &argsV, "profile?", &profile, "config?", &configV, "overlay?", &ovV); err != nil {
+	if err := starlark.UnpackArgs("vm", args, kwargs, "name", &name, "image", &imagePath, "args?", &argsV, "profile?", &profile, "config?", &configV, "overlay?", &ovV, "ip?", &ipS); err != nil {
 		return nil, err
 	}
 	vmArgs, err := strSlice("vm: args", argsV)
@@ -81,6 +86,16 @@ func (h *Harness) bVM(args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Va
 		var ok bool
 		if ov, ok = ovV.(*overlayValue); !ok {
 			return nil, fmt.Errorf("vm: overlay must be an overlay() value or None, got %s", ovV.Type())
+		}
+	}
+	var ip netip.Addr
+	if ipS != "" {
+		if ov == nil {
+			return nil, errors.New("vm: ip requires an overlay; pass overlay=")
+		}
+		var err error
+		if ip, err = netip.ParseAddr(ipS); err != nil || !ip.Is4() {
+			return nil, fmt.Errorf("vm: ip %q must be an IPv4 address", ipS)
 		}
 	}
 	if !qemu.ValidOverlayName(name) {
@@ -131,6 +146,12 @@ func (h *Harness) bVM(args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Va
 	}
 	if cfg.EgressEnabled() && !h.opts.AllowInternet {
 		return nil, fmt.Errorf("vm %q: --egress public contacts real networks; pass --allow-internet to pouf-e2e to permit it", name)
+	}
+	if ov != nil {
+		// The run attaches by instance name and gets this lease.
+		if _, err := ov.fabric.Reserve(name, ip); err != nil {
+			return nil, fmt.Errorf("vm %q: overlay %q: %w", name, ov.name, err)
+		}
 	}
 	v := &vmValue{
 		userValue: userValue{"vm"}, h: h, name: name, imagePath: imagePath, ov: ov, inv: inv, outRoot: outRoot,

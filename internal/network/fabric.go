@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -30,8 +31,9 @@ import (
 	"gvisor.dev/gvisor/pkg/waiter"
 )
 
-// MaxAttachments is the number of leases the overlay subnet reserves:
-// 10.0.2.15 through 10.0.2.78.
+// MaxAttachments bounds the leases a fabric makes over its lifetime. The
+// default subnet leases 10.0.2.15 through 10.0.2.78; a custom subnet leases at
+// most this many, or fewer if it has fewer usable addresses.
 const MaxAttachments = 64
 
 // portQueueFrames bounds the frames queued toward one port. A full queue drops
@@ -48,12 +50,23 @@ type FabricConfig struct {
 	Metadata, WireServer, HostPlugin bool
 	// Egress enables policy-controlled egress; nil denies it.
 	Egress *EgressConfig
-	// LeasePrefix is the prefix length of each DHCP lease: 24 (the subnet
-	// mask of 10.0.2.0/24) or 32 (a host lease whose gateway is reached
-	// through RFC 3442 classless static routes, as on Compute Engine). 0
-	// selects the provider's VPC behavior: 32 for "gce", 24 otherwise. The
-	// one-guest network of New always leases a /24.
+	// LeasePrefix is the prefix length of each DHCP lease: the subnet's own
+	// prefix length (24 for the default 10.0.2.0/24) or 32 (a host lease
+	// whose gateway is reached through RFC 3442 classless static routes, as
+	// on Compute Engine). 0 selects the provider's VPC behavior: 32 for
+	// "gce", the subnet's prefix length otherwise. The one-guest network of
+	// New always leases a /24.
 	LeasePrefix int
+	// Subnet is the overlay's IPv4 subnet. The zero value keeps the default
+	// addressing: 10.0.2.0/24, gateway 10.0.2.2, leases from 10.0.2.15 with
+	// MAC 52:54:00:12:34:(0x56+i). A custom subnet (prefix length 16 to 28,
+	// clear of the service, loopback, link-local and multicast ranges) has
+	// its gateway at the first host address; its network, broadcast and
+	// provider-reserved addresses are never leased, and lease MACs are
+	// 02:00:a:b:c:d for address a.b.c.d. See "Addressing" in docs/OVERLAY.md.
+	Subnet netip.Prefix
+	// Reservations are applied in order by NewFabric, as if by Reserve.
+	Reservations []LeaseReservation
 }
 
 // AttachConfig describes one guest port.
@@ -156,6 +169,9 @@ type Fabric struct {
 	link   *channel.Endpoint
 	dns    string       // resolver address advertised by DHCP
 	egress *egressState // nil when egress is denied
+	addr   addressing   // subnet, gateway and lease rules
+	// gatewayIP is addr.gateway as a net.IP, for DHCP and DNS replies.
+	gatewayIP net.IP
 
 	http        *http.Server
 	closers     []io.Closer
@@ -170,6 +186,11 @@ type Fabric struct {
 	names map[string]*Attachment
 	byMAC map[[6]byte]*Attachment // live ports only
 	byIP  map[[4]byte]*Attachment // live ports only
+	// reservations maps a name that has not attached yet to its reserved
+	// lease. claimed holds every address ever reserved or leased; it never
+	// shrinks, so an address is not reused while the fabric lives.
+	reservations map[string]netip.Addr
+	claimed      map[netip.Addr]bool
 	// services holds the addresses the services stack owns.
 	services map[[4]byte]bool
 	closed   bool
@@ -189,10 +210,16 @@ func NewFabric(ctx context.Context, cfg FabricConfig) (*Fabric, error) {
 // Config returns the fabric's normalized configuration.
 func (f *Fabric) Config() FabricConfig { return f.cfg }
 
+// Subnet is the overlay subnet: 10.0.2.0/24 unless FabricConfig.Subnet set one.
+func (f *Fabric) Subnet() netip.Prefix { return f.addr.subnet }
+
+// Gateway is the gateway, DHCP server and DNS address inside the subnet.
+func (f *Fabric) Gateway() netip.Addr { return f.addr.gateway }
+
 // attachmentInfo is the static part of an attachment's Snapshot. The legacy
 // one-guest network keeps its "isolated" mode and omits overlay fields.
 func attachmentInfo(f *Fabric, name, ip, mac string) Snapshot {
-	s := Snapshot{MTU: f.cfg.MTU, Mode: "isolated", Subnet: Subnet, GuestIP: ip, GuestMAC: mac, Gateway: GatewayIP, DNS: f.dns, Egress: "denied"}
+	s := Snapshot{MTU: f.cfg.MTU, Mode: "isolated", Subnet: f.addr.subnet.String(), GuestIP: ip, GuestMAC: mac, Gateway: f.addr.gateway.String(), DNS: f.dns, Egress: "denied"}
 	if !f.legacy {
 		s.Mode, s.Overlay, s.InstanceName, s.LeasePrefix = "overlay", f.cfg.Name, name, f.cfg.LeasePrefix
 	}
@@ -208,23 +235,30 @@ func newFabric(ctx context.Context, cfg FabricConfig, legacy bool) (_ *Fabric, e
 	}
 	if legacy {
 		// The one-guest network keeps its validated /24 lease for every
-		// provider, GCE included.
+		// provider, GCE included, and the default subnet.
 		cfg.LeasePrefix = 24
+		cfg.Subnet, cfg.Reservations = netip.Prefix{}, nil
 	} else {
 		switch cfg.Provider {
 		case "", "ec2", "gce", "azure":
 		default:
 			return nil, fmt.Errorf("unknown fabric provider %q", cfg.Provider)
 		}
+	}
+	addr, err := newAddressing(cfg.Subnet, cfg.Provider)
+	if err != nil {
+		return nil, err
+	}
+	if !legacy {
 		switch cfg.LeasePrefix {
 		case 0:
-			cfg.LeasePrefix = 24
+			cfg.LeasePrefix = addr.subnet.Bits()
 			if cfg.Provider == "gce" {
 				cfg.LeasePrefix = 32
 			}
-		case 24, 32:
+		case addr.subnet.Bits(), 32:
 		default:
-			return nil, fmt.Errorf("fabric lease prefix must be 24 or 32, not %d", cfg.LeasePrefix)
+			return nil, fmt.Errorf("fabric lease prefix must be %d (the subnet) or 32, not %d", addr.subnet.Bits(), cfg.LeasePrefix)
 		}
 		if cfg.WireServer && (cfg.Provider != "azure" || !cfg.Metadata) {
 			return nil, fmt.Errorf("WireServer requires Azure metadata")
@@ -234,10 +268,11 @@ func newFabric(ctx context.Context, cfg FabricConfig, legacy bool) (_ *Fabric, e
 		}
 	}
 	if cfg.Egress != nil {
-		if cfg.Egress, err = cfg.Egress.validate(); err != nil {
+		if cfg.Egress, err = cfg.Egress.validateIn(addr.subnet); err != nil {
 			return nil, err
 		}
 	}
+	cfg.Reservations = slices.Clone(cfg.Reservations)
 	ctx, cancel := context.WithCancel(ctx)
 	mac, _ := net.ParseMAC(GatewayMAC)
 	link := channel.New(256, uint32(cfg.MTU)+header.EthernetMinimumSize, tcpip.LinkAddress(mac))
@@ -246,13 +281,12 @@ func newFabric(ctx context.Context, cfg FabricConfig, legacy bool) (_ *Fabric, e
 		TransportProtocols: []stack.TransportProtocolFactory{tcp.NewProtocol, udp.NewProtocol, icmp.NewProtocol4},
 	})
 	f := &Fabric{
-		ctx: ctx, cancel: cancel, cfg: cfg, legacy: legacy, stack: s, link: link, dns: GatewayIP,
+		ctx: ctx, cancel: cancel, cfg: cfg, legacy: legacy, stack: s, link: link, dns: addr.gateway.String(),
+		addr: addr, gatewayIP: net.IP(addr.gateway.AsSlice()),
 		names: make(map[string]*Attachment), byMAC: make(map[[6]byte]*Attachment), byIP: make(map[[4]byte]*Attachment),
+		reservations: make(map[string]netip.Addr), claimed: make(map[netip.Addr]bool),
 	}
-	f.services = map[[4]byte]bool{}
-	for _, ip := range []string{GatewayIP} {
-		f.services[[4]byte(net.ParseIP(ip).To4())] = true
-	}
+	f.services = map[[4]byte]bool{addr.gateway.As4(): true}
 	defer func() {
 		if err != nil {
 			f.Close()
@@ -261,7 +295,8 @@ func newFabric(ctx context.Context, cfg FabricConfig, legacy bool) (_ *Fabric, e
 	if tcpErr := s.CreateNIC(1, ethernet.New(link)); tcpErr != nil {
 		return nil, fmt.Errorf("create virtual NIC: %s", tcpErr)
 	}
-	if err = addAddress(s, GatewayIP, 24); err != nil {
+	gateway := addr.gateway.String()
+	if err = addAddress(s, gateway, addr.subnet.Bits()); err != nil {
 		return nil, err
 	}
 	if cfg.Metadata && cfg.Provider == "gce" {
@@ -287,7 +322,7 @@ func newFabric(ctx context.Context, cfg FabricConfig, legacy bool) (_ *Fabric, e
 			return nil, err
 		}
 	}
-	subnet := tcpip.AddressWithPrefix{Address: address("10.0.2.0"), PrefixLen: 24}.Subnet()
+	subnet := tcpip.AddressWithPrefix{Address: tcpip.AddrFrom4(addr.subnet.Addr().As4()), PrefixLen: addr.subnet.Bits()}.Subnet()
 	s.SetRouteTable([]tcpip.Route{
 		{Destination: subnet, NIC: 1},
 		{Destination: tcpip.AddressWithPrefix{Address: address("255.255.255.255"), PrefixLen: 32}.Subnet(), NIC: 1},
@@ -304,17 +339,17 @@ func newFabric(ctx context.Context, cfg FabricConfig, legacy bool) (_ *Fabric, e
 	if f.dhcp, err = listenUDP(s, "", 67, true); err != nil {
 		return nil, err
 	}
-	if f.dnsUDP, err = listenUDP(s, GatewayIP, 53, false); err != nil {
+	if f.dnsUDP, err = listenUDP(s, gateway, 53, false); err != nil {
 		return nil, err
 	}
-	if f.dnsTCP, err = f.listen(GatewayIP, 53); err != nil {
+	if f.dnsTCP, err = f.listen(gateway, 53); err != nil {
 		return nil, err
 	}
 	providerDNS := f.dns
 	if cfg.Provider == "ec2" {
 		providerDNS = EC2DNSIP
 	}
-	if providerDNS != GatewayIP {
+	if providerDNS != gateway {
 		if f.providerUDP, err = listenUDP(s, providerDNS, 53, false); err != nil {
 			return nil, err
 		}
@@ -325,6 +360,11 @@ func newFabric(ctx context.Context, cfg FabricConfig, legacy bool) (_ *Fabric, e
 	if cfg.Metadata {
 		if err = f.startHTTP(); err != nil {
 			return nil, err
+		}
+	}
+	for i, r := range cfg.Reservations {
+		if _, err = f.Reserve(r.Name, r.IP); err != nil {
+			return nil, fmt.Errorf("fabric reservation %d: %w", i, err)
 		}
 	}
 	f.goRun(f.serveSwitch)
@@ -495,7 +535,7 @@ func (f *Fabric) Snapshot() FabricSnapshot {
 	f.mu.RLock()
 	atts := slices.Clone(f.atts)
 	f.mu.RUnlock()
-	s := FabricSnapshot{Provider: f.cfg.Provider, Subnet: Subnet, Gateway: GatewayIP, DNS: f.dns, MTU: f.cfg.MTU, LeasePrefix: f.cfg.LeasePrefix, Egress: "denied", EgressTraceDropped: f.EgressTraceDropped(), Attachments: make([]AttachmentSnapshot, 0, len(atts))}
+	s := FabricSnapshot{Provider: f.cfg.Provider, Subnet: f.addr.subnet.String(), Gateway: f.addr.gateway.String(), DNS: f.dns, MTU: f.cfg.MTU, LeasePrefix: f.cfg.LeasePrefix, Egress: "denied", EgressTraceDropped: f.EgressTraceDropped(), Attachments: make([]AttachmentSnapshot, 0, len(atts))}
 	if f.egress != nil {
 		s.Egress = f.egress.label
 	}
@@ -617,9 +657,63 @@ func validAttachName(name string) error {
 	return nil
 }
 
-// Attach adds a guest port with the next free slot. At most MaxAttachments
-// attachments are made over the fabric's lifetime.
+// Attach adds a guest port in the next slot. A name reserved by Reserve (or
+// FabricConfig.Reservations) gets its reserved lease; any other name gets the
+// next free address. At most Fabric.MaxLeases leases are made over the
+// fabric's lifetime, and an address is never reused.
 func (f *Fabric) Attach(cfg AttachConfig) (*Attachment, error) { return f.attach(cfg, false) }
+
+// MaxLeases is the number of leases the fabric can make over its lifetime:
+// MaxAttachments, or fewer on a small custom subnet.
+func (f *Fabric) MaxLeases() int { return f.addr.max }
+
+// Reserve claims a lease for the attachment name before it attaches. A zero ip
+// takes the next free address, so reservations made in a fixed order give
+// deterministic leases whatever order the guests attach in. It returns the
+// reserved address.
+//
+// It fails if the name is invalid, already reserved or already attached
+// (names are never reused), if ip is outside the subnet, is the network,
+// gateway, broadcast or a provider-reserved address, or is already reserved
+// or leased, and if the fabric has no lease left. On the default subnet an
+// explicit ip must lie in 10.0.2.15-10.0.2.78.
+func (f *Fabric) Reserve(name string, ip netip.Addr) (netip.Addr, error) {
+	if err := validAttachName(name); err != nil {
+		return netip.Addr{}, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.closed {
+		return netip.Addr{}, errors.New("fabric is closed")
+	}
+	if f.names[name] != nil {
+		return netip.Addr{}, fmt.Errorf("attachment name %q is already attached", name)
+	}
+	if prev, ok := f.reservations[name]; ok {
+		return netip.Addr{}, fmt.Errorf("attachment name %q already reserved %s", name, prev)
+	}
+	if ip.IsValid() {
+		ip = ip.Unmap()
+		if err := f.addr.checkLease(ip); err != nil {
+			return netip.Addr{}, err
+		}
+		if f.claimed[ip] {
+			return netip.Addr{}, fmt.Errorf("lease address %s is already reserved or leased", ip)
+		}
+	}
+	if len(f.claimed) >= f.addr.max {
+		return netip.Addr{}, fmt.Errorf("fabric already made %d leases", f.addr.max)
+	}
+	if !ip.IsValid() {
+		var err error
+		if ip, err = f.addr.nextFree(f.claimed); err != nil {
+			return netip.Addr{}, err
+		}
+	}
+	f.claimed[ip] = true
+	f.reservations[name] = ip
+	return ip, nil
+}
 
 func (f *Fabric) attach(cfg AttachConfig, legacy bool) (*Attachment, error) {
 	if !(legacy && cfg.Name == "") {
@@ -644,15 +738,22 @@ func (f *Fabric) attach(cfg AttachConfig, legacy bool) (*Attachment, error) {
 	if f.closed {
 		return nil, errors.New("fabric is closed")
 	}
-	if len(f.atts) >= MaxAttachments {
-		return nil, fmt.Errorf("fabric already made %d attachments", MaxAttachments)
-	}
 	if cfg.Name != "" && f.names[cfg.Name] != nil {
 		return nil, fmt.Errorf("attachment name %q already in use", cfg.Name)
 	}
+	lease, reserved := f.reservations[cfg.Name]
+	if !reserved || cfg.Name == "" {
+		if len(f.claimed) >= f.addr.max {
+			return nil, fmt.Errorf("fabric already made %d attachments", f.addr.max)
+		}
+		var err error
+		if lease, err = f.addr.nextFree(f.claimed); err != nil {
+			return nil, err
+		}
+	}
 	slot := len(f.atts)
-	ip := net.IPv4(10, 0, 2, byte(15+slot)).To4()
-	mac := net.HardwareAddr{0x52, 0x54, 0x00, 0x12, 0x34, byte(0x56 + slot)}
+	ip := net.IP(lease.AsSlice())
+	mac := f.addr.mac(lease)
 	ctx, cancel := context.WithCancel(f.ctx)
 	a := &Attachment{
 		f: f, slot: slot, name: cfg.Name, ip: ip, mac: mac, cfg: cfg, legacy: legacy,
@@ -687,6 +788,8 @@ func (f *Fabric) attach(cfg AttachConfig, legacy bool) (*Attachment, error) {
 		}
 	}
 	f.atts = append(f.atts, a)
+	f.claimed[lease] = true
+	delete(f.reservations, cfg.Name)
 	if cfg.Name != "" {
 		f.names[cfg.Name] = a
 	}
@@ -714,6 +817,11 @@ func (f *Fabric) attach(cfg AttachConfig, legacy bool) (*Attachment, error) {
 
 func (a *Attachment) IP() string  { return a.ip.String() }
 func (a *Attachment) MAC() string { return a.mac.String() }
+
+// Subnet is the overlay subnet in CIDR notation, and Gateway its gateway
+// address: the network facts provider metadata reports for this lease.
+func (a *Attachment) Subnet() string  { return a.f.addr.subnet.String() }
+func (a *Attachment) Gateway() string { return a.f.addr.gateway.String() }
 
 // Name returns the attachment's DNS label.
 func (a *Attachment) Name() string { return a.name }

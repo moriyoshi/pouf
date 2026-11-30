@@ -151,11 +151,52 @@ func TestNetworkCommandArguments(t *testing.T) {
 		{"up", "--provider", "ec2"},
 		{"up", "--name", "Bad_Name", "--provider", "ec2"},
 		{"up", "--name", "ok", "--provider", "nosuch"},
+		{"up", "--name", "ok", "--provider", "ec2", "--subnet", "not-a-cidr"},
+		{"up", "--name", "ok", "--provider", "ec2", "--subnet", "10.0.0.0/8"},
+		{"up", "--name", "ok", "--provider", "ec2", "--subnet", "169.254.0.0/16"},
 		{"down"},
 		{"down", "A/B"},
 	} {
 		if err := networkCommand(context.Background(), args, new(bytes.Buffer), new(bytes.Buffer)); err == nil {
 			t.Errorf("%v accepted", args)
 		}
+	}
+}
+
+func TestNetworkCommandUpWithSubnet(t *testing.T) {
+	base := useNetworkBase(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stderr := newLockedBuffer()
+	done := make(chan error, 1)
+	go func() {
+		done <- networkCommand(ctx, []string{"up", "--name", "vpc", "--provider", "gce", "--subnet", "172.31.16.0/20"}, new(bytes.Buffer), stderr)
+	}()
+	sock := filepath.Join(base, "vpc", overlay.ControlSocketName)
+	deadline := time.Now().Add(15 * time.Second)
+	for !strings.Contains(stderr.String(), sock) {
+		select {
+		case err := <-done:
+			t.Fatalf("up returned early: %v %s", err, stderr.String())
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("daemon did not report its socket: %q", stderr.String())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !strings.Contains(stderr.String(), "subnet 172.31.16.0/20 gateway 172.31.16.1") {
+		t.Fatalf("startup line lacks the subnet: %q", stderr.String())
+	}
+	st, err := overlay.Ping(ctx, sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Fabric.Subnet != "172.31.16.0/20" || st.Fabric.Gateway != "172.31.16.1" || st.Fabric.LeasePrefix != 32 {
+		t.Fatalf("status fabric %+v", st.Fabric)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }

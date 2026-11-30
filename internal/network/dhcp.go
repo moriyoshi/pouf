@@ -34,7 +34,7 @@ func (f *Fabric) serveDHCP() {
 		if att == nil {
 			continue
 		}
-		reply := dhcpReplyFor(request, att.mac, att.ip, f.cfg.LeasePrefix, f.cfg.Metadata, f.cfg.Provider, f.cfg.MTU, f.dns)
+		reply := dhcpReplyVia(request, att.mac, att.ip, f.cfg.LeasePrefix, f.gatewayIP, f.cfg.Metadata, f.cfg.Provider, f.cfg.MTU, f.dns)
 		if reply == nil {
 			continue
 		}
@@ -82,21 +82,30 @@ func dhcpReplyProfileMTUWithDNS(request *dhcpv4.DHCPv4, metadata bool, provider 
 	return dhcpReplyFor(request, mac, net.ParseIP(GuestIP), 24, metadata, provider, mtu, dns)
 }
 
-// dhcpReplyFor answers a request from the client with the given MAC, leasing
-// it the fixed address leaseIP with a subnet mask of prefix bits (24 or 32).
+// dhcpReplyFor answers a request from the client with the given MAC on the
+// default subnet, whose gateway is GatewayIP; see dhcpReplyVia.
 func dhcpReplyFor(request *dhcpv4.DHCPv4, mac net.HardwareAddr, leaseIP net.IP, prefix int, metadata bool, provider string, mtu uint16, dns string) *dhcpv4.DHCPv4 {
+	return dhcpReplyVia(request, mac, leaseIP, prefix, net.ParseIP(GatewayIP), metadata, provider, mtu, dns)
+}
+
+// dhcpReplyVia answers a request from the client with the given MAC, leasing
+// it the fixed address leaseIP with a subnet mask of prefix bits (the subnet's
+// prefix length, or 32). gateway is the router, the DHCP server identifier
+// and the next hop of every option 121 route.
+func dhcpReplyVia(request *dhcpv4.DHCPv4, mac net.HardwareAddr, leaseIP net.IP, prefix int, gateway net.IP, metadata bool, provider string, mtu uint16, dns string) *dhcpv4.DHCPv4 {
+	gateway = gateway.To4()
 	if request.OpCode != dhcpv4.OpcodeBootRequest || !bytes.Equal(request.ClientHWAddr, mac) || !request.GatewayIPAddr.IsUnspecified() {
 		return nil
 	}
-	if server := request.ServerIdentifier(); server != nil && !server.Equal(net.ParseIP(GatewayIP)) {
+	if server := request.ServerIdentifier(); server != nil && !server.Equal(gateway) {
 		return nil
 	}
 	reply, err := dhcpv4.NewReplyFromRequest(request)
 	if err != nil {
 		return nil
 	}
-	reply.ServerIPAddr = net.ParseIP(GatewayIP)
-	reply.UpdateOption(dhcpv4.OptServerIdentifier(net.ParseIP(GatewayIP)))
+	reply.ServerIPAddr = gateway
+	reply.UpdateOption(dhcpv4.OptServerIdentifier(gateway))
 	switch request.MessageType() {
 	case dhcpv4.MessageTypeDiscover:
 		reply.UpdateOption(dhcpv4.OptMessageType(dhcpv4.MessageTypeOffer))
@@ -120,7 +129,7 @@ func dhcpReplyFor(request *dhcpv4.DHCPv4, mac net.HardwareAddr, leaseIP net.IP, 
 		reply.UpdateOption(dhcpv4.OptIPAddressLeaseTime(time.Hour))
 	}
 	reply.UpdateOption(dhcpv4.OptSubnetMask(net.CIDRMask(prefix, 32)))
-	reply.UpdateOption(dhcpv4.OptRouter(net.ParseIP(GatewayIP)))
+	reply.UpdateOption(dhcpv4.OptRouter(gateway))
 	if metadata && provider == "gce" {
 		// RFC 3397 search domains: preserve local fixtures and make the
 		// conventional short name "metadata" resolve as on Compute Engine.
@@ -140,17 +149,17 @@ func dhcpReplyFor(request *dhcpv4.DHCPv4, mac net.HardwareAddr, leaseIP net.IP, 
 		// RFC 3442 route with router 0.0.0.0 makes it on-link; it comes first
 		// so clients that install routes in order can reach the gateway
 		// before adding the default route through it.
-		routes = append(routes, &dhcpv4.Route{Dest: &net.IPNet{IP: net.ParseIP(GatewayIP).To4(), Mask: net.CIDRMask(32, 32)}, Router: net.IPv4zero})
+		routes = append(routes, &dhcpv4.Route{Dest: &net.IPNet{IP: gateway, Mask: net.CIDRMask(32, 32)}, Router: net.IPv4zero})
 	}
-	routes = append(routes, &dhcpv4.Route{Dest: &net.IPNet{IP: net.IPv4zero, Mask: net.CIDRMask(0, 32)}, Router: net.ParseIP(GatewayIP)})
+	routes = append(routes, &dhcpv4.Route{Dest: &net.IPNet{IP: net.IPv4zero, Mask: net.CIDRMask(0, 32)}, Router: gateway})
 	if metadata {
-		routes = append(routes, &dhcpv4.Route{Dest: &net.IPNet{IP: net.ParseIP(MetadataIP), Mask: net.CIDRMask(32, 32)}, Router: net.ParseIP(GatewayIP)})
+		routes = append(routes, &dhcpv4.Route{Dest: &net.IPNet{IP: net.ParseIP(MetadataIP), Mask: net.CIDRMask(32, 32)}, Router: gateway})
 	}
 	if provider == "ec2" {
-		routes = append(routes, &dhcpv4.Route{Dest: &net.IPNet{IP: net.ParseIP(EC2DNSIP), Mask: net.CIDRMask(32, 32)}, Router: net.ParseIP(GatewayIP)})
+		routes = append(routes, &dhcpv4.Route{Dest: &net.IPNet{IP: net.ParseIP(EC2DNSIP), Mask: net.CIDRMask(32, 32)}, Router: gateway})
 	}
 	if provider == "azure" {
-		routes = append(routes, &dhcpv4.Route{Dest: &net.IPNet{IP: net.ParseIP(WireServerIP), Mask: net.CIDRMask(32, 32)}, Router: net.ParseIP(GatewayIP)})
+		routes = append(routes, &dhcpv4.Route{Dest: &net.IPNet{IP: net.ParseIP(WireServerIP), Mask: net.CIDRMask(32, 32)}, Router: gateway})
 		reply.UpdateOption(dhcpv4.OptGeneric(dhcpv4.GenericOptionCode(245), net.ParseIP(WireServerIP).To4()))
 	}
 	reply.UpdateOption(dhcpv4.OptClasslessStaticRoute(routes...))

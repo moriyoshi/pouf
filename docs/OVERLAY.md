@@ -25,18 +25,29 @@ addresses.
 
 ## Addressing
 
-| Item | Value |
-| --- | --- |
-| Subnet | `10.0.2.0/24` |
-| Lease mask | `/32` for `gce` overlays, `/24` for other providers and for the one-guest network |
-| Gateway, DHCP, DNS | `10.0.2.2`, MAC `52:54:00:12:34:01` |
-| Attachment *i* (0-based) | IP `10.0.2.(15+i)`, MAC `52:54:00:12:34:(0x56+i)` |
-| Maximum attachments | 64 (`.15` to `.78`) |
+| Item | Default (`Subnet` unset) | Custom subnet (`--subnet`, `FabricConfig.Subnet`) |
+| --- | --- | --- |
+| Subnet | `10.0.2.0/24` | IPv4 CIDR, `/16` to `/28`, no host bits, clear of `0/8`, `127/8`, `169.254/16`, `168.63.129.16`, `224/4` and `240/4` |
+| Gateway, DHCP server | `10.0.2.2`, MAC `52:54:00:12:34:01` | the first host address (`.1`), same MAC |
+| Never leased | anything outside `.15` to `.78` | network and broadcast; `ec2` and `azure` also `.1` to `.3`; `gce` also `.1` and the second-to-last address; none also `.1` |
+| Automatic lease | next free address from `.15` | next free non-reserved address, in order |
+| Lease MAC | `52:54:00:12:34:(0x56+i)` for `10.0.2.(15+i)` | `02:00:a:b:c:d` for `a.b.c.d` (locally administered) |
+| Lease mask | `/32` for `gce`, `/24` otherwise and for the one-guest network | `/32` for `gce`, the subnet's length otherwise |
+| Maximum leases | 64 | 64, or the usable addresses if fewer |
 
-Attachment 0 has the legacy `GuestIP`/`GuestMAC`, so a one-attachment overlay
-behaves exactly like the old private network. Leases are fixed by attachment
-slot. A slot is not reused while the overlay lives, so a restarted VM gets a
-new identity rather than inheriting a stale one.
+The reserved addresses follow the providers' documentation:
+- AWS VPC User Guide, "Subnet sizing for IPv4": network, VPC router, DNS, future use and broadcast.
+- Azure Virtual Network FAQ: network, gateway, two Azure DNS addresses and broadcast.
+- Google Cloud VPC "Subnets": unusable addresses.
+
+The DNS server handed out is the gateway for `ec2` and none, `169.254.169.254` for `gce` and `168.63.129.16` for `azure`. EC2 guests also keep `169.254.169.253`.
+
+Reservations (`Fabric.Reserve`, `FabricConfig.Reservations`, and `vm(ip=)` in scenarios) fix a name's lease before it attaches. A zero IP takes the next free address, so reserving in a fixed order makes leases deterministic. On the default subnet an explicit IP must lie in `.15` to `.78`. Addresses and names are never reused while the overlay lives, so a restarted VM gets a new identity rather than inheriting a stale one. A one-attachment overlay on the default subnet behaves exactly like the old private network.
+
+Metadata reports the overlay's addressing:
+- EC2 `subnet-ipv4-cidr-block`, plus `vpc-ipv4-cidr-block(s)` on a custom subnet;
+- GCE `gateway` and the subnet's `subnetmask`, even on a `/32` lease;
+- Azure IMDS `ipv4.subnet`.
 
 ## Fabric (`internal/network`)
 
@@ -191,38 +202,159 @@ The report's network section has `mode: "overlay"`, `overlay` and
 `instance_name`.
 
 Overlay mode does not yet support the vfio-user network devices (`ena-vfio`,
-`gvnic-vfio`) or the Azure ARM64 TCG plugin. They still present the one-guest
-MAC.
+`gvnic-vfio`) or the Azure ARM64 TCG plugin. They present the overlay lease MAC:
+the vfio-user device models take it as a parameter, and the TCG plugin takes it
+through its `mac=` option. They stay rejected on overlays until an overlay guest
+run validates them.
 
 ## Multi-VM runs (`pouf cluster`)
 
-`pouf cluster SPEC.json` starts every instance in one process on one fabric:
+`pouf cluster SPEC` (also `pouf cluster check SPEC`) starts every instance of a spec in one process on one in-process fabric and waits for all of them. `pouf cluster up SPEC` keeps them running instead; see "Long-running clusters".
 
-```json
-{
-  "provider": "ec2",
-  "report_dir": "out/",
-  "instances": [
-    {"name": "a", "args": ["--expect-serial", "login:", "a.qcow2"]},
-    {"name": "b", "args": ["--expect-serial", "login:", "b.qcow2"]}
-  ]
-}
+A spec is JSON, TOML or YAML, chosen by extension. A spec with `version: 1` describes the whole environment. A spec without `version` is the legacy format below and behaves as before.
+
+### Version 1 specs
+
+```yaml
+version: 1
+overlay: lab                 # cluster and overlay name (default: cluster)
+provider: gce                # ec2, gce, azure or none
+subnet: 172.31.16.0/20       # default 10.0.2.0/24
+report_dir: out/lab          # relative to this file; must be missing or empty
+seed: lab-1                  # default: random, recorded in the lockfile
+clock: "2030-01-01T00:00:00Z"
+egress: denied               # or public, with egress_allow / egress_dns
+defaults:
+  image: images/debian-12.qcow2
+  image_sha256: 0f3a…        # optional pin; applies to instances using defaults.image
+  profile: gce
+  args: [--verify-provisioning, --ssh-user, debian]
+project:                     # gce only: merged into every instance's metadata
+  attributes: {enable-oslogin: "false"}
+  ssh_keys: ["admin:ssh-ed25519 AAAA… admin"]
+instances:
+  - name: web
+    ip: 172.31.16.10         # default: next free address, in spec order
+    args: [--assert-command, "getent hosts db.pouf.internal"]
+    user_data: |
+      #cloud-config
+      hostname: web
+    ssh_keys: ["ssh-ed25519 AAAA… me"]
+    metadata: {attributes: {role: web}, tags: [http]}
+    identity: {instance_id: "4242424242"}
+  - name: db
+    image: images/postgres.qcow2
+    user_data_file: db-user-data.yaml
+    user_data_sha256: 6203…  # optional; a mismatch fails before boot
+    startup_script_file: db-startup.sh
 ```
 
-- `args` are parsed exactly as `pouf check` arguments. `--network` must be
-  absent or `isolated`, and `--metadata` must be absent or match `provider`.
-- Each instance writes its normal report under `report_dir/<name>/`. Its
-  network section adds `overlay`, `instance_name` and its own lease.
-- `report_dir/overlay.json` lists the attachments, leases, per-port counters
-  and each instance's verdict. The cluster passes only if every instance
-  passes.
-- Per-instance identity: the EC2 instance ID, GCE instance ID/name and Azure
-  VM ID are derived from the instance name, so they differ between
-  instances. The private IP and MAC come from the lease.
+| Key | Meaning |
+| --- | --- |
+| `version` | `1`. |
+| `overlay` | Overlay and cluster name, a lowercase DNS label. Default `cluster`. |
+| `provider` | `ec2`, `gce`, `azure` or `none`. The cluster passes `--metadata` itself. |
+| `mtu`, `subnet` | Overlay MTU and IPv4 subnet (see "Addressing"). |
+| `report_dir` | Output directory, relative to the spec. `--report-dir DIR` (relative to the current directory) replaces it. |
+| `egress`, `egress_allow`, `egress_dns` | Overlay egress, as before. |
+| `seed` | Identity seed of every instance. Without it, pouf draws one and records it in the lockfile. Instance IDs still differ, because the name is part of the derivation. |
+| `clock` | Guest RTC start time of every instance (`--clock`). |
+| `defaults` | `image`, `image_sha256`, `profile` and `args` for every instance. `defaults.args` come before an instance's `args`. |
+| `project` | GCE only: `attributes` and `ssh_keys` (`USER:KEY` entries that become the project `ssh-keys` attribute), merged into every instance's `--gce-metadata`. |
+| `instances[]` | 1 to 64 instances; see below. |
+
+| Instance key | Meaning |
+| --- | --- |
+| `name` | Unique lowercase DNS label, not `gateway`, `guest` or `metadata`. |
+| `ip` | Fixed lease. Every lease is reserved in spec order before any VM boots, so leases do not depend on boot order. |
+| `image`, `image_sha256` | Image and optional pin. The image comes from `image`, `defaults.image` or a single positional in `args`, exactly one source. |
+| `profile`, `args` | As `pouf run`/`check` arguments. Path-valued options inside `args` (those marked as paths in configuration files, plus `--config`) resolve against the spec's directory. |
+| `identity.instance_id` | Explicit provider instance ID (`--instance-id`). |
+| `clock` | Overrides the top-level `clock`. |
+| `user_data` / `user_data_file` | EC2, GCE, Azure. |
+| `ssh_keys` / `ssh_key_file` | EC2, GCE, Azure; one key (`--ssh-key`). More GCE keys go in `project.ssh_keys`. |
+| `startup_script` / `startup_script_file` | GCE. |
+| `azure_user_data` / `azure_user_data_file` | Azure. |
+| `metadata` | GCE `attributes` and `tags`. Other providers have no such input and reject it. |
+
+- **Inputs:** each is given inline or as a file, never both.
+  - A `*_file` may pin its digest with the matching `*_sha256` key, for example `user_data_sha256`.
+  - Inline inputs are written to `report_dir/NAME/inputs/` (directory 0700, files 0600) and passed through the usual flags.
+- **Spec-owned options:** `args` may not set `--network`, `--instance-name`, `--output`, `--metadata`, `--seed`, `--instance-id`, `--clock`, `--image-sha256`, `--profile` or the input flags.
+- **Unknown keys** are errors that name their path, for example `instances[1].metadata.colour`.
+- **Checks before boot:** pouf validates the spec, digests and checks file inputs, and parses every instance. It then creates the fabric and reserves every lease, and inspects every image against its pin. A failure at any step boots nothing and removes what the run created in `report_dir`.
+
+### Lockfile
+
+Every version 1 run writes `report_dir/resolved.yaml` (mode 0600), pass or fail. It is a version 1 spec with every chosen value explicit:
+- the seed and the subnet;
+- each instance's lease, instance ID and image digest, and the clocks.
+
+How it records things:
+- Paths are absolute, so the lockfile works from any directory.
+- Inline inputs are copied verbatim. File inputs keep their path plus a `*_sha256` pin; their contents are never copied.
+- Its `resolved` block records:
+  - the pouf version, the spec and its digest;
+  - the gateway, egress and `hermetic`;
+  - the verdict;
+  - each instance's MAC, status, report, and QEMU binary and version.
+
+  The block is ignored on load, except `resolved.config_files`: the configuration files the instances read, which may define profiles. A rerun must read the same files with the same digests; deleting the key skips the check.
+
+Rerun it with a fresh report directory:
+
+```sh
+pouf cluster --report-dir out/lab-2 out/lab/resolved.yaml
+```
+
+The rerun reproduces the same per-instance invocations: the same leases, instance IDs and image digests. The IDs are now explicit, so the reports say `identity_source: explicit`. A changed input file or image fails before any VM boots.
+
+### Long-running clusters
+
+`pouf cluster up SPEC` boots the instances with `pouf run` semantics. It keeps the overlay and the VMs running until any of these happens:
+- Ctrl-C or SIGTERM;
+- `pouf cluster down NAME`;
+- `--timeout` expires. Under `up` it is a lifetime, and `[cluster] timeout` in a configuration file applies here too;
+- every instance has exited.
+
+How instances behave under `up`:
+- Each instance prints its IP and SSH forward (`--ssh`).
+- An instance with a verification mode is held after it passes. Its `--timeout` bounds only the time until it is verified, and on stop it shuts down gracefully with a passed `held-session` check.
+- An instance without an assertion runs until the cluster stops. Its report is then inconclusive, as after Ctrl-C on `pouf run`.
+- `--expect-serial` without a verification mode, `--verify-reprovisioning` and `--verify-vmbus-heartbeat` are rejected, because they end the run on their own.
+- `--stop-timeout` (default 2m) bounds the shutdown. On stop, pouf writes the reports, `overlay.json` and the lockfile.
+
+The control socket:
+- The cluster listens on `$XDG_RUNTIME_DIR/pouf/clusters/NAME/control.sock` (or `/tmp/pouf-UID/clusters/NAME/`), with the overlay daemon's directory and socket permissions and peer check.
+- A second `up` with the same name is refused.
+- `pouf cluster ls` lists live clusters with their instances' IPs and SSH forwards. `pouf cluster down NAME` stops one and waits until its reports and lockfile are written.
+
+The cluster's overlay is in-process. `pouf network ls` does not show it, and `pouf run --network overlay:NAME` cannot join it.
+
+### Legacy specs
+
+A spec without `version` keeps the earlier behavior:
+- `args` are `pouf check` arguments with paths relative to the current directory;
+- leases are first come;
+- no lockfile is written;
+- the v1 keys are rejected, with a hint to add `version: 1`.
+
+```json
+{"provider": "ec2", "report_dir": "out/", "instances": [
+  {"name": "a", "args": ["--expect-serial", "login:", "a.qcow2"]},
+  {"name": "b", "args": ["--expect-serial", "login:", "b.qcow2"]}]}
+```
+
+### Results
+
+- Each instance writes its normal report under `report_dir/NAME/` and `report_dir/NAME.json`. Its network section adds `overlay`, `instance_name` and its lease.
+- `report_dir/overlay.json` lists the attachments, leases, per-port counters and each instance's verdict. The cluster passes only if every instance passes.
+- The EC2 instance ID, GCE instance ID and Azure VM ID derive from the seed and the instance name unless `identity.instance_id` pins them. The private IP and MAC come from the lease.
+- In a run to completion, each instance powers off as soon as it is verified, and its name stops resolving once it detaches (DNS answers only for attached instances). So an `--assert-command` that reaches another instance races against that instance's shutdown. Check cross-instance behavior with `pouf cluster up`, where verified instances are held, or in an e2e scenario, which holds every VM until `stop()`.
 
 ## Overlay daemon (`pouf network`)
 
-- `pouf network up --name NAME --provider P` runs a fabric in the
+- `pouf network up --name NAME --provider P [--subnet CIDR]` runs a fabric in the
   foreground, with control socket `$XDG_RUNTIME_DIR/pouf/networks/NAME/control.sock`
   (falling back to `/tmp/pouf-$UID/networks/NAME/`, mode 0700).
   - `pouf network ls` lists live overlays.

@@ -151,6 +151,8 @@ profile = "debian-ec2"
 args = ["--assert-command", "getent hosts b.pouf.internal", "a.qcow2"]
 ```
 
+In a `version: 1` spec, `defaults.profile` or an instance's `profile` selects the profile (`--profile` in `args` is rejected), and `defaults.args` apply before the instance's `args`. Path-valued options inside `args` resolve against the spec file's directory, as paths in configuration files resolve against theirs. The `[cluster]` section configures `pouf cluster`, `pouf cluster check` and `pouf cluster up` (`timeout`, `report-dir`). The lockfile records the configuration files the instances read by SHA-256 in `resolved.config_files`, and a lockfile run fails before boot unless it reads the same files with the same digests. See "Multi-VM runs" in [OVERLAY.md](OVERLAY.md).
+
 ## Inspecting the result
 
 `pouf config show [--config FILE ...] [--profile NAME] COMMAND` prints every
@@ -171,7 +173,11 @@ Each run's `report.json` gains an `invocation` object with:
 - the selected profile chain;
 - the effective option values that differ from the built-in defaults.
 
-A run can therefore be repeated without the original files.
+- the identity seed (`invocation.seed`, with `seed_source` `flag` or `random`) and a `reproduce` note.
+
+A run can therefore be repeated without the original files. With `seed`, `instance-id`, `clock` and `image-sha256` (valid config keys, for example `seed = "lab-1"` in a profile), the recorded options, the seed and `image.sha256` reproduce a run's instance and SMBIOS identity and its RTC start.
+
+Derivation: HMAC-SHA256 keyed by the seed over `"pouf-identity-v1\0" + provider + "\0" + kind + "\0" + instance-name`. `kind` is `instance-id`, or `reprovisioned-instance-id` for a reprovisioning run's second instance. EC2 takes the first 17 hex digits, GCE the first 8 bytes as a nonzero big-endian integer, and Azure the first 16 bytes as a version-4 UUID.
 `--ssh-key` and `--user-data` paths are recorded, but file contents never
 are.
 

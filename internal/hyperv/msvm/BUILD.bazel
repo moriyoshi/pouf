@@ -31,5 +31,5 @@ go_test(
     srcs = ["run_linux_arm64_test.go"],
     embed = [":msvm"],
     target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:aarch64"],
-    deps = ["//internal/hyperv/synic", "//internal/provider/azure", "//internal/report", "//internal/verify"],
+    deps = ["//internal/hyperv/shutdown", "//internal/hyperv/synic", "//internal/provider/azure", "//internal/report", "//internal/verify"],
 )

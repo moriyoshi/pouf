@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"pouf/internal/hyperv/shutdown"
 	"pouf/internal/hyperv/synic"
 	"pouf/internal/provider/azure"
 	"pouf/internal/report"
@@ -60,6 +61,32 @@ func TestGuestPowerOffClassification(t *testing.T) {
 	} {
 		if guestPowerOff(tc) {
 			t.Fatalf("non-power-off event accepted: %+v", tc)
+		}
+	}
+}
+
+// A shutdown request that the device reports as timed out fails verification
+// immediately, records the detail in the report, and stays failed after a
+// late reply; pending and acknowledged requests do not fail the run.
+func TestShutdownRequestTimeoutFailsFast(t *testing.T) {
+	var request shutdown.PowerOffRequest // baseline: all counters zero
+	for _, snapshot := range []shutdown.Snapshot{
+		{Active: true, Requests: 1, Pending: true},
+		{Active: true, Requests: 1, Acknowledgements: 1},
+	} {
+		var result Result
+		if err := checkShutdownRequest(&result, request, snapshot); err != nil || result.ShutdownError != "" {
+			t.Fatalf("%+v failed verification: %v %q", snapshot, err, result.ShutdownError)
+		}
+	}
+	for _, snapshot := range []shutdown.Snapshot{
+		{Active: true, Requests: 1, Timeouts: 1, TimedOut: true},
+		{Active: true, Requests: 1, Timeouts: 1, TimedOut: true, LateReplies: 1},
+	} {
+		var result Result
+		err := checkShutdownRequest(&result, request, snapshot)
+		if !errors.Is(err, shutdown.ErrRequestTimedOut) || !strings.Contains(err.Error(), "within 10s") || result.ShutdownError != shutdown.ErrRequestTimedOut.Error() {
+			t.Fatalf("%+v: %v %q", snapshot, err, result.ShutdownError)
 		}
 	}
 }

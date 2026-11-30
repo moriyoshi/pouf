@@ -11,6 +11,7 @@ go_library(
     deps = [
         "//internal/cliconfig",
         "//internal/clikit",
+        "//internal/clusterspec",
         "//internal/image",
         "//internal/msvmcli",
         "//internal/msvmx64",
@@ -40,11 +41,14 @@ go_test(
     embed = [":pouf_lib"],
     deps = [
         "//internal/cliconfig",
+        "//internal/clusterspec",
+        "//internal/image",
         "//internal/network",
         "//internal/overlay",
         "//internal/provider/gce",
         "//internal/qemu",
         "//internal/report",
         "//internal/testutil/efidisk",
+        "@org_golang_x_crypto//ssh",
     ],
 )

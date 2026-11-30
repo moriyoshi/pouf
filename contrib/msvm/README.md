@@ -52,5 +52,7 @@ The same source checkout can also build the x64 firmware by changing `BUILD_ARCH
 state and emulates a subset of the firmware services. It can attach StorVSP,
 NetVSP and read-only Azure OVF media using the public-plugin TCG experiment.
 It remains a single-vCPU diagnostic with bounded idle handling, not a complete
-Azure VMM. See the [command instructions](../../README.md) and
+Azure VMM. `//:msvm_x64_tcg_bundle` adds pouf's license texts, QEMU's
+`COPYING`, `COPYING.LIB` and `LICENSE` extracted from the pinned QEMU source
+archive, and a `NOTICE` listing each component's license and source. See the [command instructions](../../README.md) and
 the [Azure x64 runner notes](../../.agents/docs/LTM/azure-x64-msvm-firmware-and-runner.md) for evidence and remaining limitations.

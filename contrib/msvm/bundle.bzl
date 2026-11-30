@@ -19,9 +19,21 @@ def _msvm_x64_bundle_impl(ctx):
     args.add(ctx.file.plugin)
     args.add(firmware)
     args.add(notice)
+    args.add(ctx.file.qemu_source)
+    args.add(ctx.file._license_mit)
+    args.add(ctx.file._license_apache)
     args.add(output.path)
     ctx.actions.run_shell(
-        inputs = [ctx.file._builder, ctx.file.qemu, ctx.file.plugin, firmware, notice],
+        inputs = [
+            ctx.file._builder,
+            ctx.file.qemu,
+            ctx.file.plugin,
+            firmware,
+            notice,
+            ctx.file.qemu_source,
+            ctx.file._license_mit,
+            ctx.file._license_apache,
+        ],
         outputs = [output],
         arguments = [args],
         command = 'exec python3 "$@"',
@@ -38,6 +50,11 @@ msvm_x64_bundle = rule(
         "qemu": attr.label(mandatory = True, allow_single_file = True),
         "plugin": attr.label(mandatory = True, allow_single_file = True),
         "firmware": attr.label(mandatory = True, allow_files = True),
+        # The source archive `qemu` was built from; only its license files
+        # are read, so this adds no QEMU build input.
+        "qemu_source": attr.label(default = "@qemu_plugin_source//file", allow_single_file = True),
+        "_license_mit": attr.label(default = "//:LICENSE-MIT", allow_single_file = True),
+        "_license_apache": attr.label(default = "//:LICENSE-APACHE", allow_single_file = True),
         "_builder": attr.label(default = ":package_x64_bundle.py", allow_single_file = True),
     },
 )

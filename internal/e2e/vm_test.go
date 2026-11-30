@@ -55,6 +55,9 @@ type fakeRunner struct {
 	failAfter map[string]bool
 	// exec overrides command answers per VM name.
 	exec map[string]func(string) qemu.ExecResult
+	// attach makes an overlay run reserve its lease through
+	// RunOptions.AttachNetwork, as qemu.Run does, and report the lease IP.
+	attach bool
 
 	opts      map[string]qemu.RunOptions
 	holdErr   map[string]error
@@ -108,6 +111,14 @@ func (f *fakeRunner) run(ctx context.Context, opts qemu.RunOptions) (*report.Rep
 		return finish(nil)
 	}
 	g := &fakeGuest{dir: dir, snap: network.Snapshot{GuestIP: "10.0.0." + fmt.Sprint(len(f.guests)+2), Overlay: opts.Config.Overlay}, exec: f.exec[name]}
+	if f.attach && opts.AttachNetwork != nil {
+		lease, err := opts.AttachNetwork.Reserve(ctx, qemu.NetworkReservation{Overlay: opts.Config.Overlay, InstanceName: name, Provider: opts.Config.Metadata})
+		if err != nil {
+			return finish(err)
+		}
+		defer lease.Release()
+		g.snap.GuestIP, g.snap.GuestMAC, g.snap.Subnet, g.snap.Gateway = lease.IP(), lease.MAC(), lease.Subnet(), lease.Gateway()
+	}
 	f.mu.Lock()
 	f.guests[name] = g
 	f.holdCalls[name]++
@@ -527,5 +538,26 @@ a.metadata_update({"instance_attributes": {"k": "v"}})
 	err, _, _ := runSource(t, src, f.options)
 	if err == nil || !strings.Contains(err.Error(), "needs GCE metadata") {
 		t.Fatalf("error %v", err)
+	}
+}
+
+// vm(args = ...) goes through vmcli, so the reproducibility flags reach the
+// run options unchanged.
+func TestVMPassesReproducibilityFlags(t *testing.T) {
+	f := newFakeRunner(t)
+	err, out, _ := runSource(t, `
+a = vm("a", "g.raw", args = `+vmList+` + ["--profile", "ec2", "--seed", "lab", "--instance-id", "i-0123abcd", "--clock", "2026-11-30T00:00:00Z"])
+start(a)
+stop(a)
+`, f.options)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	c := f.opts["a"].Config
+	if c.Seed != "lab" || c.InstanceID != "i-0123abcd" || c.Clock != "2026-11-30T00:00:00Z" {
+		t.Fatalf("reproducibility options were not passed through: %+v", c)
+	}
+	if o := f.opts["a"].Invocation.Options; o["seed"] != "lab" || o["instance-id"] != "i-0123abcd" {
+		t.Fatalf("invocation options %v", o)
 	}
 }

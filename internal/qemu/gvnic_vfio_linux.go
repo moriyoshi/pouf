@@ -17,6 +17,13 @@ import (
 	"pouf/internal/vfiouser"
 )
 
+// The gVNIC serve functions are variables so tests can observe the MAC an
+// endpoint hands the device model without a vfio-user guest.
+var (
+	serveGVNICNetworkObserved = gvnicvfio.ServeNetworkObserved
+	serveGVNICNetworkMediated = gvnicvfio.ServeNetworkMediated
+)
+
 type gvnicVFIOEndpoint struct {
 	cancel     context.CancelFunc
 	listener   *net.UnixListener
@@ -25,25 +32,27 @@ type gvnicVFIOEndpoint struct {
 	closeExtra func()
 }
 
-func startGVNICVFIO(ctx context.Context, dir string, cpus int, onTX func(uint32)) (*gvnicVFIOEndpoint, error) {
-	return startGVNIC(ctx, dir, cpus, onTX, nil, nil)
+// mac is the guest NIC MAC (Config.nicMAC) the device descriptor reports to
+// the guest driver: the overlay lease, or the fixed one-guest GuestMAC.
+func startGVNICVFIO(ctx context.Context, dir string, mac [6]byte, cpus int, onTX func(uint32)) (*gvnicVFIOEndpoint, error) {
+	return startGVNIC(ctx, dir, mac, cpus, onTX, nil, nil)
 }
-func startGVNICMediated(ctx context.Context, dir string, cpus int, stopGuest func()) (*gvnicVFIOEndpoint, error) {
+func startGVNICMediated(ctx context.Context, dir string, mac [6]byte, cpus int, stopGuest func()) (*gvnicVFIOEndpoint, error) {
 	if stopGuest == nil {
 		return nil, errors.New("mediated gVNIC requires guest process supervision")
 	}
-	return startGVNIC(ctx, dir, cpus, nil, stopGuest, nil)
+	return startGVNIC(ctx, dir, mac, cpus, nil, stopGuest, nil)
 }
 
 // Either endpoint closes the shared writer on shutdown; a write interrupted
 // by that closure stops and reaps the same guest before releasing its lease.
-func startGVNICMediatedShared(ctx context.Context, dir string, cpus int, disk *ebsVFIOEndpoint, stopGuest func()) (*gvnicVFIOEndpoint, error) {
+func startGVNICMediatedShared(ctx context.Context, dir string, mac [6]byte, cpus int, disk *ebsVFIOEndpoint, stopGuest func()) (*gvnicVFIOEndpoint, error) {
 	if disk == nil || disk.mediatedWriter == nil || stopGuest == nil {
 		return nil, errors.New("shared mediated gVNIC requires an active NVMe qtest writer and process supervision")
 	}
-	return startGVNIC(ctx, dir, cpus, nil, stopGuest, disk.mediatedWriter)
+	return startGVNIC(ctx, dir, mac, cpus, nil, stopGuest, disk.mediatedWriter)
 }
-func startGVNIC(ctx context.Context, dir string, cpus int, onTX func(uint32), stopGuest func(), sharedWriter *vfiouser.QTestMemoryWriter) (*gvnicVFIOEndpoint, error) {
+func startGVNIC(ctx context.Context, dir string, mac [6]byte, cpus int, onTX func(uint32), stopGuest func(), sharedWriter *vfiouser.QTestMemoryWriter) (*gvnicVFIOEndpoint, error) {
 	if cpus < 1 {
 		return nil, errors.New("gVNIC vfio-user requires at least one CPU")
 	}
@@ -106,9 +115,9 @@ func startGVNIC(ctx context.Context, dir string, cpus int, onTX func(uint32), st
 					_ = peer.Close()
 				} else {
 					if stopGuest != nil {
-						err = gvnicvfio.ServeNetworkMediated(ctx, peer, [6]byte{0x52, 0x54, 0, 0x12, 0x34, 0x56}, stream, vectors, gvnicvfio.MediatedOptions{Writer: writer, Translate: func(a uint64, _ int) (uint64, error) { return a, nil }, StopGuest: stopGuest})
+						err = serveGVNICNetworkMediated(ctx, peer, mac, stream, vectors, gvnicvfio.MediatedOptions{Writer: writer, Translate: func(a uint64, _ int) (uint64, error) { return a, nil }, StopGuest: stopGuest})
 					} else {
-						err = gvnicvfio.ServeNetworkObserved(ctx, peer, [6]byte{0x52, 0x54, 0, 0x12, 0x34, 0x56}, stream, vectors, onTX)
+						err = serveGVNICNetworkObserved(ctx, peer, mac, stream, vectors, onTX)
 					}
 				}
 			}

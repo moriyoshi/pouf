@@ -6,10 +6,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	_ "embed"
-	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -21,7 +19,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -80,6 +77,10 @@ type RunOptions struct {
 	managedSigner       ssh.Signer
 	previousSigner      ssh.Signer
 	previousInstanceID  string
+	// identityKind selects the seed derivation of the instance ID (""
+	// means KindInstanceID); reprovisioning gives its second instance
+	// its own.
+	identityKind        string
 	poweroffAfterVerify bool
 	Metadata            ec2.Config
 	OnNetworkReady      func(network.Snapshot)
@@ -153,6 +154,14 @@ func Run(ctx context.Context, opts RunOptions) (*report.Report, error) {
 	if err := validateHold(opts, cfg); err != nil {
 		return nil, err
 	}
+	if cfg.Seed == "" {
+		// Every identity follows from one recorded seed, also when none was
+		// given. Reprovisioning children inherit it through their Config.
+		if cfg.Seed, err = NewSeed(); err != nil {
+			return nil, err
+		}
+		cfg.seedRandom = true
+	}
 	var startupDigest string
 	if cfg.VerifyStartupScript {
 		script, scriptErr := gce.StartupScript(opts.GCEMetadata)
@@ -174,7 +183,8 @@ func Run(ctx context.Context, opts RunOptions) (*report.Report, error) {
 		return nil, err
 	}
 	r := &report.Report{
-		Invocation:          opts.Invocation,
+		Invocation:          reproducibleInvocation(opts.Invocation, cfg),
+		Clock:               cfg.Clock,
 		StartupScriptSHA256: startupDigest, Profile: cfg.Profile, EBSVolumeID: cfg.EBSVolumeID, GCEDiskDeviceName: cfg.GCEDiskDeviceName, Network: network.Snapshot{Mode: cfg.Network, Egress: "denied"},
 		SchemaVersion: 1, Scope: "boot-observation", StartedAt: time.Now().UTC(),
 		Image: opts.Image, Architecture: cfg.Arch, Boot: cfg.Boot, Accelerator: cfg.Accel, Directory: dir,
@@ -311,8 +321,14 @@ func Run(ctx context.Context, opts RunOptions) (*report.Report, error) {
 	r.FirmwareInputs, firmwareErrs = digestFirmwareInputs(ctx, cfg)
 	if cfg.VerifyReprovisioning {
 		r.Scope = cfg.Profile + "-reprovisioning"
+	}
+	err = checkImageDigest(cfg, opts.Image, r)
+	switch {
+	case err != nil:
+		// The guest never starts from an image other than the pinned one.
+	case cfg.VerifyReprovisioning:
 		err = executeReprovisioning(ctx, opts, cfg, r)
-	} else {
+	default:
 		err = execute(ctx, opts, cfg, r)
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil && err != nil && !errors.Is(err, ctxErr) {
@@ -515,56 +531,8 @@ func execute(ctx context.Context, opts RunOptions, cfg Config, r *report.Report)
 		return fail(fmt.Errorf("GCE boot disk metadata requires a GCE persistent disk device"))
 	}
 	azureMetadata := opts.AzureMetadata
-	if cfg.Metadata == "ec2" || cfg.Profile == "ec2" {
-		if metadata.InstanceID == "" {
-			var id [9]byte
-			if _, err := rand.Read(id[:]); err != nil {
-				return fail(err)
-			}
-			metadata.InstanceID = "i-" + hex.EncodeToString(id[:])[:17]
-		}
-		r.InstanceID = metadata.InstanceID
-	}
-	if cfg.Profile == "ec2" {
-		r.MachineIdentity, err = ec2.NewIdentity(metadata.InstanceID)
-		if err != nil {
-			return fail(err)
-		}
-	}
-	if cfg.Metadata == "gce" || cfg.Profile == "gce" {
-		if gceMetadata.InstanceID == "" {
-			var id [8]byte
-			if _, err := rand.Read(id[:]); err != nil {
-				return fail(err)
-			}
-			n := binary.BigEndian.Uint64(id[:])
-			if n == 0 {
-				n = 1
-			}
-			gceMetadata.InstanceID = strconv.FormatUint(n, 10)
-		}
-		r.InstanceID = gceMetadata.InstanceID
-	}
-	if cfg.Profile == "gce" {
-		r.MachineIdentity, err = gce.NewIdentity(gceMetadata.InstanceID)
-		if err != nil {
-			return fail(err)
-		}
-	}
-	if cfg.Metadata == "azure" || cfg.Profile == "azure" {
-		if azureMetadata.VMID == "" {
-			azureMetadata.VMID, err = azure.NewID()
-			if err != nil {
-				return fail(err)
-			}
-		}
-		r.InstanceID = azureMetadata.VMID
-	}
-	if cfg.Profile == "azure" {
-		r.MachineIdentity, err = azure.NewIdentity(azureMetadata.VMID)
-		if err != nil {
-			return fail(err)
-		}
+	if err := resolveIdentity(cfg, opts.identityKind, r, &metadata, &gceMetadata, &azureMetadata); err != nil {
+		return fail(err)
 	}
 	var verificationOptions verify.Options
 	if cfg.VerificationEnabled() {
@@ -692,6 +660,9 @@ func execute(ctx context.Context, opts RunOptions, cfg Config, r *report.Report)
 	var guestNetwork GuestNetwork
 	var provisioningISO string
 	guestIP, guestMAC := network.GuestIP, network.GuestMAC
+	// The subnet and gateway the provider metadata reports: the one-guest
+	// network's, or the overlay's.
+	guestSubnet, guestGateway := network.Subnet, network.GatewayIP
 	if cfg.privateNetwork() {
 		var handler http.Handler
 		var wireHandler, hostPluginHandler http.Handler
@@ -723,9 +694,11 @@ func execute(ctx context.Context, opts RunOptions, cfg Config, r *report.Report)
 			}
 			defer lease.Release()
 			guestIP, guestMAC = lease.IP(), lease.MAC()
-			// Instance IDs are already random per run (above), so instances on
-			// one overlay never share them. The instance name is the guest's
-			// provider name or hostname where the provider has one.
+			guestSubnet, guestGateway = lease.Subnet(), lease.Gateway()
+			// Instance IDs (above) derive from the seed and the instance name,
+			// which is unique on an overlay, so instances on one overlay never
+			// share them even when they share a seed. The instance name is the
+			// guest's provider name or hostname where the provider has one.
 			if gceMetadata.Name == "" {
 				gceMetadata.Name = cfg.InstanceName
 			}
@@ -739,8 +712,7 @@ func execute(ctx context.Context, opts RunOptions, cfg Config, r *report.Report)
 				return fail(err)
 			}
 			defer trace.Close()
-			metadata.PrivateIP = guestIP
-			metadata.MAC = guestMAC
+			setMetadataNetwork(guestIP, guestMAC, guestSubnet, guestGateway, &metadata, &gceMetadata, &azureMetadata)
 			if cfg.Arch == "arm64" {
 				metadata.Architecture = "arm64"
 			} else {
@@ -748,8 +720,6 @@ func execute(ctx context.Context, opts RunOptions, cfg Config, r *report.Report)
 			}
 			writer := &cappedWriter{w: trace, remaining: 8 * 1024 * 1024}
 			if cfg.Metadata == "azure" {
-				azureMetadata.PrivateIP = guestIP
-				azureMetadata.MAC = guestMAC
 				azureMetadata.AdminUser = cfg.SSHUser
 				wireLog, openErr := os.OpenFile(filepath.Join(r.Directory, "wire.jsonl"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 				if openErr != nil {
@@ -777,8 +747,6 @@ func execute(ctx context.Context, opts RunOptions, cfg Config, r *report.Report)
 					return fail(err)
 				}
 			} else if cfg.Metadata == "gce" {
-				gceMetadata.PrivateIP = guestIP
-				gceMetadata.MAC = guestMAC
 				gceMetadata.SSHUser = cfg.SSHUser
 				gceMetadata.FreezeStartupScript = cfg.VerifyStartupScript
 				gceMetadata.MTU = int(guestNetworkMTU(cfg))
@@ -911,6 +879,14 @@ func execute(ctx context.Context, opts RunOptions, cfg Config, r *report.Report)
 		}
 		ebsVFIOErrors = endpoint.Errors()
 	}
+	// The vfio-user NIC models present the same MAC Args gives a generic NIC
+	// (Config.nicMAC): the overlay lease, or the fixed one-guest GuestMAC.
+	var nicAddr [6]byte
+	if cfg.NetworkDevice == "gvnic-vfio" || cfg.NetworkDevice == "ena-vfio" {
+		if nicAddr, err = nicHardwareAddr(guestMAC); err != nil {
+			return fail(err)
+		}
+	}
 	if cfg.NetworkDevice == "gvnic-vfio" {
 		var endpoint *gvnicVFIOEndpoint
 		var endpointErr error
@@ -919,12 +895,12 @@ func execute(ctx context.Context, opts RunOptions, cfg Config, r *report.Report)
 				mediatedFence = newProcessFence()
 			}
 			if cfg.GCENVMeCoherentDMA {
-				endpoint, endpointErr = startGVNICMediatedShared(ctx, controlDir, cfg.CPUs, mediatedDisk, mediatedFence.stop)
+				endpoint, endpointErr = startGVNICMediatedShared(ctx, controlDir, nicAddr, cfg.CPUs, mediatedDisk, mediatedFence.stop)
 			} else {
-				endpoint, endpointErr = startGVNICMediated(ctx, controlDir, cfg.CPUs, mediatedFence.stop)
+				endpoint, endpointErr = startGVNICMediated(ctx, controlDir, nicAddr, cfg.CPUs, mediatedFence.stop)
 			}
 		} else {
-			endpoint, endpointErr = startGVNICVFIO(ctx, controlDir, cfg.CPUs, opts.onGVNICTX)
+			endpoint, endpointErr = startGVNICVFIO(ctx, controlDir, nicAddr, cfg.CPUs, opts.onGVNICTX)
 		}
 		if endpointErr != nil {
 			return fail(fmt.Errorf("start gVNIC vfio-user endpoint: %w", endpointErr))
@@ -944,12 +920,12 @@ func execute(ctx context.Context, opts RunOptions, cfg Config, r *report.Report)
 				mediatedFence = newProcessFence()
 			}
 			if cfg.EC2EBSCoherentDMA {
-				endpoint, endpointErr = startENAMediatedShared(ctx, controlDir, mediatedDisk, mediatedFence.stop)
+				endpoint, endpointErr = startENAMediatedShared(ctx, controlDir, nicAddr, mediatedDisk, mediatedFence.stop)
 			} else {
-				endpoint, endpointErr = startENAMediated(ctx, controlDir, mediatedFence.stop)
+				endpoint, endpointErr = startENAMediated(ctx, controlDir, nicAddr, mediatedFence.stop)
 			}
 		} else {
-			endpoint, endpointErr = startENAVFIO(ctx, controlDir)
+			endpoint, endpointErr = startENAVFIO(ctx, controlDir, nicAddr)
 		}
 		if endpointErr != nil {
 			return fail(fmt.Errorf("start ENA vfio-user endpoint: %w", endpointErr))
@@ -996,7 +972,7 @@ func execute(ctx context.Context, opts RunOptions, cfg Config, r *report.Report)
 		if err := writeAzureARM64Installer(installer); err != nil {
 			return fail(fmt.Errorf("prepare Azure ACPI installer: %w", err))
 		}
-		args, err = azureARM64TCGArgs(args, cfg.AzureARM64TCGPlugin, rawDisk, installer)
+		args, err = azureARM64TCGArgs(args, cfg.AzureARM64TCGPlugin, rawDisk, installer, launchConfig.nicMAC())
 		if err != nil {
 			return fail(err)
 		}

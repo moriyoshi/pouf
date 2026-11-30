@@ -12,6 +12,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"sort"
 	"strconv"
 	"strings"
@@ -28,7 +29,12 @@ type Config struct {
 	PrivateIP    string
 	// MAC is the guest NIC's address; the per-MAC network metadata that
 	// cloud-init matches against the interface is keyed by it.
-	MAC            string
+	MAC string
+	// SubnetCIDR is the subnet-ipv4-cidr-block of the NIC; empty means the
+	// default 10.0.2.0/24. VPCCIDR, if set, is served as the NIC's
+	// vpc-ipv4-cidr-block and vpc-ipv4-cidr-blocks; empty omits both keys.
+	SubnetCIDR     string
+	VPCCIDR        string
 	PublicKey      string
 	PublicKeys     []string
 	UserData       []byte
@@ -79,6 +85,17 @@ func New(c Config, trace io.Writer) (*Service, error) {
 		return nil, fmt.Errorf("MAC must be a 6-byte Ethernet address")
 	}
 	c.MAC = mac.String()
+	if c.SubnetCIDR == "" {
+		c.SubnetCIDR = "10.0.2.0/24"
+	}
+	for field, cidr := range map[string]string{"subnet": c.SubnetCIDR, "VPC": c.VPCCIDR} {
+		if cidr == "" {
+			continue
+		}
+		if p, err := netip.ParsePrefix(cidr); err != nil || !p.Addr().Is4() || p != p.Masked() {
+			return nil, fmt.Errorf("%s CIDR %q must be an IPv4 network such as 10.0.2.0/24", field, cidr)
+		}
+	}
 	keys := append([]string{c.PublicKey}, c.PublicKeys...)
 	c.PublicKeys = nil
 	seen := map[string]bool{}
@@ -308,10 +325,14 @@ func (s *Service) values() map[string]string {
 	nic := "network/interfaces/macs/" + c.MAC + "/"
 	for key, value := range map[string]string{
 		"mac": c.MAC, "local-ipv4s": c.PrivateIP, "device-number": "0",
-		"subnet-ipv4-cidr-block": "10.0.2.0/24", "subnet-id": "subnet-00000000000000001",
+		"subnet-ipv4-cidr-block": c.SubnetCIDR, "subnet-id": "subnet-00000000000000001",
 		"interface-id": "eni-00000000000000001", "vpc-id": "vpc-00000000000000001",
 	} {
 		values[nic+key] = value
+	}
+	if c.VPCCIDR != "" {
+		values[nic+"vpc-ipv4-cidr-block"] = c.VPCCIDR
+		values[nic+"vpc-ipv4-cidr-blocks"] = c.VPCCIDR
 	}
 	if len(c.PublicKeys) > 0 {
 		var labels []string

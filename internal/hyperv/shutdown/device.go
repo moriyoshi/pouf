@@ -21,7 +21,11 @@ var le = binary.LittleEndian
 var ErrNotReady = errors.New("shutdown service is not ready")
 var ErrBusy = errors.New("shutdown request already pending")
 
-const timeout = 10 * time.Second
+// RequestTimeout bounds the wait for a guest reply to one request. A request
+// without a reply by then is counted in Snapshot.Timeouts.
+const RequestTimeout = 10 * time.Second
+
+const timeout = RequestTimeout
 
 // expiredLimit bounds the timed-out requests whose late replies are still
 // recognized. New requests stop when it is reached, until replies retire
@@ -71,16 +75,53 @@ func (d *Device) Snapshot() Snapshot {
 // RequestPowerOff queues one graceful power-off request. Acceptance or a
 // subsequent guest acknowledgement does not prove that the VM powered off.
 func (d *Device) RequestPowerOff() error {
+	_, err := d.TrackPowerOff()
+	return err
+}
+
+// PowerOffRequest is the evidence baseline of one accepted power-off request.
+// It classifies later snapshots of the same device; see Err.
+type PowerOffRequest struct{ base Snapshot }
+
+// ErrRequestTimedOut reports that the guest did not answer a tracked
+// power-off request within RequestTimeout.
+var ErrRequestTimedOut = errors.New("the guest did not answer the Hyper-V shutdown request within " + RequestTimeout.String())
+
+// TrackPowerOff is RequestPowerOff that also records the counters at
+// acceptance, so the caller can tell this request's outcome apart from
+// earlier negotiation timeouts or acknowledgements.
+func (d *Device) TrackPowerOff() (PowerOffRequest, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if !d.state.Active {
-		return ErrNotReady
+		return PowerOffRequest{}, ErrNotReady
 	}
 	if d.state.Pending {
-		return ErrBusy
+		return PowerOffRequest{}, ErrBusy
 	}
 	d.state.Pending = true
-	return nil
+	return PowerOffRequest{base: d.state}, nil
+}
+
+// Acknowledged reports whether snapshot s records a timely guest reply to the
+// request. A late reply is counted in LateReplies, not here.
+func (r PowerOffRequest) Acknowledged(s Snapshot) bool {
+	return s.Acknowledgements > r.base.Acknowledgements
+}
+
+// Err returns ErrRequestTimedOut once snapshot s shows that the request
+// expired without a timely reply on the channel that accepted it. The
+// session sends at most one power-off request per acceptance and does not
+// resend it, so a later valid reply only adds to LateReplies and the result
+// stays an error, provided the caller issues no further request: counters
+// are not tied to transactions, so a reply to a retry would also satisfy
+// this request. A channel reopen withdraws the request without a timeout;
+// Err then returns nil and the caller's own deadline applies.
+func (r PowerOffRequest) Err(s Snapshot) error {
+	if r.Acknowledged(s) || s.Opens != r.base.Opens || s.Timeouts <= r.base.Timeouts {
+		return nil
+	}
+	return ErrRequestTimedOut
 }
 
 func (d *Device) Open(bus *vmbus.Bus, channel vmbus.ChannelInfo) (vmbus.AdapterDeviceService, error) {

@@ -15,7 +15,7 @@ func TestENAMediatedEndpointCloseBeforeGuestStart(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	var stops atomic.Int32
-	endpoint, err := startENAMediated(ctx, t.TempDir(), func() { stops.Add(1) })
+	endpoint, err := startENAMediated(ctx, t.TempDir(), oneGuestNICAddr, func() { stops.Add(1) })
 	if err != nil {
 		t.Fatal(err)
 	}

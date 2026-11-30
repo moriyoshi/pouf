@@ -145,6 +145,7 @@ type Result struct {
 	KVP                       kvp.Snapshot         `json:"kvp"`
 	TimeSync                  *timesync.Snapshot   `json:"time_sync,omitempty"`
 	Shutdown                  *shutdown.Snapshot   `json:"shutdown,omitempty"`
+	ShutdownError             string               `json:"shutdown_error,omitempty"`
 	GuestPoweredOff           bool                 `json:"guest_powered_off"`
 	FirmwareBootEvents        []FirmwareBootEvent  `json:"firmware_boot_events,omitempty"`
 	FirmwareBootEventsDropped uint64               `json:"firmware_boot_events_dropped,omitempty"`
@@ -803,6 +804,7 @@ func Run(ctx context.Context, cfg Config) (result Result, err error) {
 		}
 	}()
 	shutdownRequested := false
+	var shutdownRequest shutdown.PowerOffRequest
 	for {
 		if cfg.VerifyGuestNetwork && result.SerialMatched && !probeStarted {
 			probeStarted = true
@@ -820,10 +822,11 @@ func Run(ctx context.Context, cfg Config) (result Result, err error) {
 					return result, nil
 				}
 				if !shutdownRequested && shutdownDevice.Snapshot().Active {
-					if err := shutdownDevice.RequestPowerOff(); err != nil {
+					request, err := shutdownDevice.TrackPowerOff()
+					if err != nil {
 						return result, fmt.Errorf("request guest shutdown: %w", err)
 					}
-					shutdownRequested = true
+					shutdownRequest, shutdownRequested = request, true
 				}
 			}
 		}
@@ -854,6 +857,11 @@ func Run(ctx context.Context, cfg Config) (result Result, err error) {
 				return result, fmt.Errorf("serial input: %w", receiveErr)
 			}
 			result.SerialInputBytes += n
+		}
+		if shutdownRequested {
+			if err := checkShutdownRequest(&result, shutdownRequest, shutdownDevice.Snapshot()); err != nil {
+				return result, err
+			}
 		}
 		step, stepErr := runtime.Step(ctx)
 		if stepErr != nil {
@@ -908,6 +916,19 @@ func releaseRunResources(dir string, devicesStopped bool, closeMachine, releaseR
 		err = errors.Join(err, fmt.Errorf("remove temporary files at %s: %w", dir, removeErr))
 	}
 	return err
+}
+
+// checkShutdownRequest fails shutdown verification as soon as the shutdown
+// device reports that the runner's request expired unanswered, rather than
+// waiting for the run deadline. The runner does not retry, so a later valid
+// reply only adds to the snapshot's late_replies and cannot pass the check.
+func checkShutdownRequest(result *Result, request shutdown.PowerOffRequest, snapshot shutdown.Snapshot) error {
+	err := request.Err(snapshot)
+	if err == nil {
+		return nil
+	}
+	result.ShutdownError = err.Error()
+	return fmt.Errorf("shutdown verification: %w", err)
 }
 
 func guestPowerOff(step synic.KVMARM64Step) bool {

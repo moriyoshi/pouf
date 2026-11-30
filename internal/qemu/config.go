@@ -5,6 +5,7 @@ package qemu
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -67,6 +68,17 @@ type Config struct {
 	FirmwareVars         string   `json:"firmware_vars,omitempty"`
 	NitroUEFIChainloader string   `json:"nitro_uefi_chainloader,omitempty"`
 	NitroUEFILoaderPath  string   `json:"nitro_uefi_loader_path,omitempty"`
+	// Seed derives every instance identity not given by InstanceID; Run
+	// draws and records a random one when it is empty. InstanceID is an
+	// explicit provider instance ID. Clock is the guest RTC start time
+	// (RFC 3339, UTC after Normalize). ImageSHA256 is the required source
+	// image digest. See identity.go.
+	Seed        string `json:"seed,omitempty"`
+	InstanceID  string `json:"instance_id,omitempty"`
+	Clock       string `json:"clock,omitempty"`
+	ImageSHA256 string `json:"image_sha256,omitempty"`
+	// seedRandom marks a Seed that Run drew itself.
+	seedRandom bool
 
 	// guestMAC is the overlay lease MAC, set by Run before building QEMU
 	// arguments. Empty means the fixed one-guest GuestMAC.
@@ -131,10 +143,11 @@ func (c Config) Normalize() (Config, error) {
 		if !ValidOverlayName(c.InstanceName) || c.InstanceName == "gateway" || c.InstanceName == "guest" || c.InstanceName == "metadata" {
 			return c, fmt.Errorf("an overlay run requires --instance-name, a lowercase DNS label other than gateway, guest or metadata")
 		}
-		// The vfio-user NIC endpoints and the Azure ARM64 TCG plugin still
-		// present the fixed one-guest MAC; see docs/OVERLAY.md.
+		// The vfio-user NIC endpoints and the Azure ARM64 TCG plugin take the
+		// overlay lease MAC (nicMAC), but no overlay guest run has exercised
+		// them yet; see docs/OVERLAY.md.
 		if c.NetworkDevice == "ena-vfio" || c.NetworkDevice == "gvnic-vfio" || c.AzureARM64TCGPlugin != "" {
-			return c, fmt.Errorf("overlay networking does not yet support vfio-user network devices or the Azure ARM64 TCG plugin")
+			return c, fmt.Errorf("overlay networking does not yet support vfio-user network devices or the Azure ARM64 TCG plugin: they present the overlay lease MAC, but no overlay guest run has validated them")
 		}
 	} else if c.Overlay != "" || c.InstanceName != "" {
 		return c, fmt.Errorf("--instance-name and an overlay name require --network overlay:NAME")
@@ -340,6 +353,10 @@ func (c Config) Normalize() (Config, error) {
 	if c.Boot != "bios" && c.Boot != "uefi" {
 		return c, fmt.Errorf("boot must be bios or uefi")
 	}
+	c, err := c.normalizeReproducibility()
+	if err != nil {
+		return c, err
+	}
 	if c.NitroUEFILoaderPath != "" && c.NitroUEFIChainloader == "" {
 		return c, fmt.Errorf("--nitro-uefi-loader-path requires --nitro-uefi-chainloader")
 	}
@@ -531,6 +548,21 @@ func (c Config) nicMAC() string {
 	return network.GuestMAC
 }
 
+// nicHardwareAddr parses a guest NIC MAC (nicMAC or an overlay lease) into
+// the six bytes a device model presents. It accepts only unicast addresses.
+func nicHardwareAddr(mac string) ([6]byte, error) {
+	var out [6]byte
+	hw, err := net.ParseMAC(mac)
+	if err != nil || len(hw) != len(out) || hw[0]&1 != 0 || hw.String() != mac {
+		return out, fmt.Errorf("guest NIC MAC %q is not a canonical unicast Ethernet address", mac)
+	}
+	copy(out[:], hw)
+	if out == ([6]byte{}) {
+		return out, fmt.Errorf("guest NIC MAC %q is all zeros", mac)
+	}
+	return out, nil
+}
+
 func (c Config) Args(overlay, vars string) []string {
 	machine, cpu := "q35", "host"
 	if c.Arch == "arm64" {
@@ -563,6 +595,7 @@ func (c Config) Args(overlay, vars string) []string {
 		"-device", "virtio-rng-pci,rng=rng0",
 		"-qmp", "unix:qmp.sock,server=on,wait=off",
 	}
+	args = append(args, c.rtcArgs()...)
 	if !externalNVMe {
 		args = append(args, "-blockdev", block("file", "root-file", overlay, false), "-blockdev", `{"driver":"qcow2","node-name":"root","file":"root-file"}`)
 	}
@@ -652,10 +685,20 @@ func escape(s string) string { return strings.ReplaceAll(s, ",", ",,") }
 
 // azureARM64TCGArgs changes only the known generic frontend emitted by Args.
 // Firmware uses the separate virtio boot volume; the guest root and network
-// are offered by the experimental VMBus plugin.
-func azureARM64TCGArgs(args []string, plugin, disk, installer string) ([]string, error) {
+// are offered by the experimental VMBus plugin. mac is the guest NIC MAC that
+// Args gave the generic NIC (Config.nicMAC); the plugin's NetVSP presents it.
+// The fixed one-guest GuestMAC is the plugin's default, so its arguments stay
+// unchanged for a one-guest run and a mac= option is passed only otherwise.
+func azureARM64TCGArgs(args []string, plugin, disk, installer, mac string) ([]string, error) {
 	if strings.ContainsAny(plugin+disk, ",\x00") {
 		return nil, fmt.Errorf("Azure ARM64 TCG plugin and disk paths cannot contain commas or NUL")
+	}
+	if _, err := nicHardwareAddr(mac); err != nil {
+		return nil, fmt.Errorf("Azure ARM64 TCG plugin: %w", err)
+	}
+	pluginOptions := plugin + ",guest=on,smccc11=on,kvp=on,disk=" + disk + ",net=on,async-net=on"
+	if mac != network.GuestMAC {
+		pluginOptions += ",mac=" + mac
 	}
 	out := make([]string, 0, len(args)+16)
 	machine, root, netdev, nic := false, false, false, false
@@ -677,7 +720,7 @@ func azureARM64TCGArgs(args []string, plugin, disk, installer string) ([]string,
 			i++
 			continue
 		}
-		if i+1 < len(args) && args[i] == "-device" && args[i+1] == "virtio-net-pci,netdev=pouf-net,mac="+network.GuestMAC {
+		if i+1 < len(args) && args[i] == "-device" && args[i+1] == "virtio-net-pci,netdev=pouf-net,mac="+mac {
 			nic = true
 			i++
 			continue
@@ -688,7 +731,7 @@ func azureARM64TCGArgs(args []string, plugin, disk, installer string) ([]string,
 		return nil, fmt.Errorf("unexpected Azure ARM64 TCG frontend arguments")
 	}
 	out = append(out, "-nic", "none", "-qtest", "unix:pouf-net-wake.sock,server=on,wait=off", "-qtest-log", os.DevNull,
-		"-plugin", plugin+",guest=on,smccc11=on,kvp=on,disk="+disk+",net=on,async-net=on", "-d", "plugin",
+		"-plugin", pluginOptions, "-d", "plugin",
 		"-blockdev", block("file", "pouf-acpi-file", installer, true),
 		"-blockdev", `{"driver":"raw","node-name":"pouf-acpi","file":"pouf-acpi-file","read-only":true}`,
 		"-device", "virtio-blk-pci,drive=pouf-acpi,bootindex=0")

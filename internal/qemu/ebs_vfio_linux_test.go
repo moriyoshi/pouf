@@ -99,7 +99,7 @@ func TestSharedMediatedEndpointsCloseBeforeGuestStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	nic, err := startGVNICMediatedShared(ctx, dir, 2, nvme, func() { stops.Add(1) })
+	nic, err := startGVNICMediatedShared(ctx, dir, oneGuestNICAddr, 2, nvme, func() { stops.Add(1) })
 	if err != nil {
 		nvme.Close()
 		t.Fatal(err)
@@ -138,7 +138,7 @@ func TestSharedEC2MediatedEndpointsCloseBeforeGuestStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	nic, err := startENAMediatedShared(ctx, dir, nvme, func() { stops.Add(1) })
+	nic, err := startENAMediatedShared(ctx, dir, oneGuestNICAddr, nvme, func() { stops.Add(1) })
 	if err != nil {
 		nvme.Close()
 		t.Fatal(err)

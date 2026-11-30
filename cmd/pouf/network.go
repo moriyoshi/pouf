@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -44,6 +45,7 @@ type networkUpCmd struct {
 	Name     string `name:"name" help:"overlay name (lowercase DNS label)"`
 	Provider string `name:"provider" help:"provider profile: ec2, gce, azure or none"`
 	MTU      uint   `name:"mtu" help:"MTU (0 means the default)"`
+	Subnet   string `name:"subnet" placeholder:"CIDR" help:"IPv4 subnet, /16 to /28, with its gateway at the first host address (default: 10.0.2.0/24 with gateway 10.0.2.2)"`
 
 	Egress      string      `name:"egress" default:"denied" help:"denied (hermetic, default) or public (relay guest TCP/UDP to real networks under the egress policy; the overlay is then not hermetic)"`
 	EgressAllow clikit.List `name:"egress-allow" placeholder:"CIDR" help:"IPv4 private range guests may also reach with --egress public; repeatable"`
@@ -66,6 +68,13 @@ func (c *networkUpCmd) Run(e *env) error {
 	}
 	if *mtu > 0xffff {
 		return fmt.Errorf("--mtu %d is out of range", *mtu)
+	}
+	var subnet netip.Prefix
+	if c.Subnet != "" {
+		var err error
+		if subnet, err = netip.ParsePrefix(c.Subnet); err != nil {
+			return fmt.Errorf("--subnet %q must be an IPv4 CIDR such as 172.31.16.0/20", c.Subnet)
+		}
 	}
 	egress, err := egressOptions(c.Egress, c.EgressAllow, c.EgressDNS)
 	if err != nil {
@@ -90,12 +99,13 @@ func (c *networkUpCmd) Run(e *env) error {
 	}
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	srv, err := overlay.NewServer(ctx, overlay.Config{Name: *name, Provider: *provider, MTU: uint16(*mtu), Base: base, Trusted: trusted, Egress: egress})
+	srv, err := overlay.NewServer(ctx, overlay.Config{Name: *name, Provider: *provider, MTU: uint16(*mtu), Subnet: subnet, Base: base, Trusted: trusted, Egress: egress})
 	if err != nil {
 		return err
 	}
 	defer srv.Close()
-	_, _ = fmt.Fprintf(stderr, "pouf network %s (%s, egress %s) listening on %s\n", *name, *provider, egress.Label(), srv.SocketPath())
+	snap := srv.Snapshot()
+	_, _ = fmt.Fprintf(stderr, "pouf network %s (%s, subnet %s gateway %s, egress %s) listening on %s\n", *name, *provider, snap.Subnet, snap.Gateway, egress.Label(), srv.SocketPath())
 	select {
 	case <-srv.Done():
 	case <-ctx.Done():

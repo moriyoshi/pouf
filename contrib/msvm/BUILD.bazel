@@ -33,5 +33,10 @@ sh_test(
 sh_test(
     name = "x64_bundle_test",
     srcs = ["test_x64_bundle.sh"],
-    data = ["package_x64_bundle.py", "test_x64_bundle.py"],
+    data = [
+        "package_x64_bundle.py",
+        "test_x64_bundle.py",
+        "//:LICENSE-APACHE",
+        "//:LICENSE-MIT",
+    ],
 )

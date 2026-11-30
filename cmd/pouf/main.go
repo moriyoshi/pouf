@@ -59,7 +59,7 @@ type cli struct {
 	Msvm     msvmCmd     `cmd:"" help:"Experimental Azure ARM64 serial and provisioning check (requires --image and --firmware plus --expect-serial or --verify-provisioning)."`
 	MsvmX64  msvmX64Cmd  `cmd:"" name:"msvm-x64" help:"Experimental Azure x64 TCG check (requires --image and --bundle, plus --expect-serial or --verify-provisioning)."`
 	Metadata metadataCmd `cmd:"" help:"Serve a synthetic metadata fixture (ec2, gce) or update a running GCE VM's metadata."`
-	Cluster  clusterCmd  `cmd:"" help:"Run the instances of a TOML, YAML or JSON spec on one overlay network."`
+	Cluster  clusterCmd  `cmd:"" help:"Run the instances of a TOML, YAML or JSON spec on one overlay network: pouf cluster [check] SPEC runs them to completion; pouf cluster up SPEC keeps them running (ls, down NAME)."`
 	Config   configCmd   `cmd:"" help:"Inspect configuration files and profiles (config show)."`
 	Network  networkCmd  `cmd:"" help:"Manage overlay network daemons (up, ls, down)."`
 	VersionC versionCmd  `cmd:"" name:"version" help:"Print the version."`
@@ -161,6 +161,9 @@ func run(ctx context.Context, args []string, out, stderr io.Writer) error {
 		args = []string{"--help"}
 	case args[0] == "help":
 		args = append(append([]string(nil), args[1:]...), "--help")
+	}
+	if len(args) >= 2 && args[0] == "cluster" && clusterSubcommands[args[1]] {
+		return clusterCommand(ctx, args[1], args[2:], out, stderr)
 	}
 	var c cli
 	if !strings.HasPrefix(args[0], "-") {

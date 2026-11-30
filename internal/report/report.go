@@ -71,6 +71,12 @@ type Invocation struct {
 	ConfigFiles  []ConfigFile   `json:"config_files,omitempty"`
 	ProfileChain []string       `json:"profile_chain,omitempty"`
 	Options      map[string]any `json:"options,omitempty"`
+	// Seed is the identity seed the run used: the --seed value ("flag") or
+	// one the runner drew ("random"). Passing it as --seed reproduces the
+	// derived identities. Reproduce says what else must match.
+	Seed       string `json:"seed,omitempty"`
+	SeedSource string `json:"seed_source,omitempty"`
+	Reproduce  string `json:"reproduce,omitempty"`
 }
 
 type Report struct {
@@ -99,23 +105,28 @@ type Report struct {
 	SSHHostKeyFingerprint       string             `json:"ssh_host_key_fingerprint,omitempty"`
 	GuestEvidence               string             `json:"guest_evidence,omitempty"`
 	InstanceID                  string             `json:"instance_id,omitempty"`
-	Network                     network.Snapshot   `json:"network"`
-	SchemaVersion               int                `json:"schema_version"`
-	Scope                       string             `json:"scope"`
-	Status                      Status             `json:"status"`
-	StartedAt                   time.Time          `json:"started_at"`
-	FinishedAt                  time.Time          `json:"finished_at"`
-	Image                       image.Info         `json:"image"`
-	FirmwareInputs              []InputDigest      `json:"firmware_inputs,omitempty"`
-	GuestDiskSizeBytes          int64              `json:"guest_disk_size_bytes,omitempty"`
-	Architecture                string             `json:"architecture"`
-	Boot                        string             `json:"boot"`
-	Accelerator                 string             `json:"accelerator"`
-	Command                     []string           `json:"command"`
-	QEMUVersion                 string             `json:"qemu_version,omitempty"`
-	Directory                   string             `json:"directory"`
-	Checks                      []Check            `json:"checks"`
-	Error                       string             `json:"error,omitempty"`
+	// IdentitySource is "explicit" (--instance-id or a caller-supplied ID)
+	// or "seed" (derived from invocation.seed) when InstanceID is set.
+	IdentitySource string `json:"identity_source,omitempty"`
+	// Clock is the pinned guest RTC start time (--clock), RFC 3339 UTC.
+	Clock              string           `json:"clock,omitempty"`
+	Network            network.Snapshot `json:"network"`
+	SchemaVersion      int              `json:"schema_version"`
+	Scope              string           `json:"scope"`
+	Status             Status           `json:"status"`
+	StartedAt          time.Time        `json:"started_at"`
+	FinishedAt         time.Time        `json:"finished_at"`
+	Image              image.Info       `json:"image"`
+	FirmwareInputs     []InputDigest    `json:"firmware_inputs,omitempty"`
+	GuestDiskSizeBytes int64            `json:"guest_disk_size_bytes,omitempty"`
+	Architecture       string           `json:"architecture"`
+	Boot               string           `json:"boot"`
+	Accelerator        string           `json:"accelerator"`
+	Command            []string         `json:"command"`
+	QEMUVersion        string           `json:"qemu_version,omitempty"`
+	Directory          string           `json:"directory"`
+	Checks             []Check          `json:"checks"`
+	Error              string           `json:"error,omitempty"`
 }
 
 func (r *Report) Add(name string, status Status, required bool, detail string) {

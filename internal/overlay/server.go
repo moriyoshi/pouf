@@ -6,10 +6,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -25,6 +25,9 @@ type Config struct {
 	Name     string
 	Provider string // "ec2", "gce", "azure" or "none"
 	MTU      uint16 // 0 means the default
+	// Subnet is the overlay subnet; the zero value keeps the default
+	// 10.0.2.0/24 addressing. See network.FabricConfig.Subnet.
+	Subnet netip.Prefix
 	// Base holds one directory per network. Trusted is its already-trusted
 	// ancestor; see EnsureDir. Use DefaultBase for both.
 	Base, Trusted string
@@ -89,29 +92,13 @@ func NewServer(ctx context.Context, cfg Config) (*Server, error) {
 		return nil, err
 	}
 	sock := filepath.Join(dir, ControlSocketName)
-	if fi, err := os.Lstat(sock); err == nil {
-		if fi.Mode()&fs.ModeSocket == 0 {
-			return nil, fmt.Errorf("%s exists and is not a socket", sock)
-		}
-		pctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		_, perr := Ping(pctx, sock)
-		cancel()
-		if perr == nil {
-			return nil, fmt.Errorf("overlay %q is already running (%s)", cfg.Name, sock)
-		}
-		// Only a socket nobody answers on is stale.
-		if c, derr := net.DialTimeout("unix", sock, time.Second); derr == nil {
-			_ = c.Close()
-			return nil, fmt.Errorf("overlay %q: %s is in use but does not answer: %v", cfg.Name, sock, perr)
-		}
-		if err := os.Remove(sock); err != nil {
-			return nil, err
-		}
+	if err := claimSocket(ctx, sock, fmt.Sprintf("overlay %q", cfg.Name)); err != nil {
+		return nil, err
 	}
 	provider := normProvider(cfg.Provider)
 	fctx, cancel := context.WithCancel(ctx)
 	fab, err := network.NewFabric(fctx, network.FabricConfig{
-		Name: cfg.Name, Provider: provider, MTU: cfg.MTU,
+		Name: cfg.Name, Provider: provider, MTU: cfg.MTU, Subnet: cfg.Subnet,
 		Metadata: provider != "", WireServer: provider == "azure", HostPlugin: provider == "azure",
 		Egress: cfg.Egress,
 	})
@@ -142,6 +129,9 @@ func validName(name string) error {
 	}
 	return nil
 }
+
+// Snapshot is the fabric snapshot: subnet, gateway, leases and counters.
+func (s *Server) Snapshot() network.FabricSnapshot { return s.fabric.Snapshot() }
 
 // SocketPath is the control socket.
 func (s *Server) SocketPath() string { return s.sock }

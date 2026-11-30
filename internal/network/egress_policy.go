@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 )
@@ -54,19 +55,30 @@ const (
 
 func mustPrefix(s string) netip.Prefix { return netip.MustParsePrefix(s) }
 
-// neverAllow is the set of destinations no policy may open. Host interface
-// addresses are added at dial time.
-var neverAllow = []struct {
+// neverAllow is the set of destinations no policy may open, with the default
+// overlay subnet. A fabric with a custom subnet uses neverAllowIn instead.
+// Host interface addresses are added at dial time.
+var neverAllow = neverAllowIn(legacySubnet)
+
+type deniedRange struct {
 	prefix netip.Prefix
 	reason string
-}{
+}
+
+// neverAllowIn is the never-allow set of an overlay whose subnet is subnet:
+// the fixed ranges plus the overlay's own subnet, which is routed inside the
+// overlay and never relayed.
+func neverAllowIn(subnet netip.Prefix) []deniedRange {
+	return append(slices.Clone(fixedNeverAllow), deniedRange{subnet, "overlay subnet"})
+}
+
+var fixedNeverAllow = []deniedRange{
 	{mustPrefix("127.0.0.0/8"), "loopback"},
 	{mustPrefix("0.0.0.0/8"), "this-network 0/8"},
 	{mustPrefix("169.254.0.0/16"), "link-local (cloud metadata)"},
 	{mustPrefix("168.63.129.16/32"), "Azure WireServer"},
 	{mustPrefix("224.0.0.0/4"), "multicast"},
 	{mustPrefix("240.0.0.0/4"), "reserved 240/4 or broadcast"},
-	{mustPrefix(Subnet), "overlay subnet"},
 }
 
 // privateRanges are denied unless an allow CIDR contains the destination.
@@ -76,14 +88,21 @@ var privateRanges = []netip.Prefix{
 }
 
 // egressVerdict applies the egress policy table of docs/OVERLAY.md to one
-// destination. hostAddrs are the addresses of the host's interfaces. The
-// never-allow set is checked first, so an allow CIDR cannot override it.
+// destination on the default subnet; see egressVerdictIn.
 func egressVerdict(dst netip.Addr, allow []netip.Prefix, hostAddrs []netip.Addr) (allowed bool, reason string) {
+	return egressVerdictIn(neverAllow, dst, allow, hostAddrs)
+}
+
+// egressVerdictIn applies the egress policy table of docs/OVERLAY.md to one
+// destination. never is the never-allow set of the overlay (neverAllowIn) and
+// hostAddrs are the addresses of the host's interfaces. The never-allow set
+// is checked first, so an allow CIDR cannot override it.
+func egressVerdictIn(never []deniedRange, dst netip.Addr, allow []netip.Prefix, hostAddrs []netip.Addr) (allowed bool, reason string) {
 	dst = dst.Unmap().WithZone("")
 	if !dst.Is4() {
 		return false, "not IPv4"
 	}
-	for _, n := range neverAllow {
+	for _, n := range never {
 		if n.prefix.Contains(dst) {
 			return false, n.reason
 		}
@@ -106,8 +125,14 @@ func egressVerdict(dst netip.Addr, allow []netip.Prefix, hostAddrs []netip.Addr)
 	return true, "public"
 }
 
-// validate checks the configuration and returns a normalized copy.
-func (c *EgressConfig) validate() (*EgressConfig, error) {
+// validate checks the configuration against the default subnet and returns a
+// normalized copy; see validateIn.
+func (c *EgressConfig) validate() (*EgressConfig, error) { return c.validateIn(legacySubnet) }
+
+// validateIn checks the configuration for an overlay whose subnet is subnet
+// and returns a normalized copy.
+func (c *EgressConfig) validateIn(subnet netip.Prefix) (*EgressConfig, error) {
+	never := neverAllowIn(subnet)
 	out := *c
 	out.Allow = nil
 	for _, p := range c.Allow {
@@ -115,7 +140,7 @@ func (c *EgressConfig) validate() (*EgressConfig, error) {
 			return nil, fmt.Errorf("egress allow %v: must be an IPv4 CIDR", p)
 		}
 		p = p.Masked()
-		for _, n := range neverAllow {
+		for _, n := range never {
 			if n.prefix.Bits() <= p.Bits() && n.prefix.Contains(p.Addr()) {
 				return nil, fmt.Errorf("egress allow %s: inside never-allowed range %s (%s)", p, n.prefix, n.reason)
 			}

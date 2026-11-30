@@ -13,6 +13,9 @@ import (
 	"sync/atomic"
 
 	"pouf/internal/network"
+	"pouf/internal/provider/azure"
+	"pouf/internal/provider/ec2"
+	"pouf/internal/provider/gce"
 )
 
 // GuestNetwork is the per-guest network surface the runner uses. Both the
@@ -63,8 +66,27 @@ type NetworkAttacher interface {
 type NetworkLease interface {
 	IP() string
 	MAC() string
+	// Subnet (CIDR notation) and Gateway are the overlay's subnet and
+	// gateway, which the provider metadata reports for the lease.
+	Subnet() string
+	Gateway() string
 	Start(ctx context.Context, h NetworkHandlers) (GuestNetwork, error)
 	Release()
+}
+
+// setMetadataNetwork puts the guest's lease and its subnet facts into every
+// provider's metadata configuration: the address and MAC, the subnet (EC2
+// subnet-ipv4-cidr-block, GCE subnetmask, Azure ipv4.subnet) and the GCE
+// gateway. A custom overlay subnet is also the EC2 VPC CIDR, since the
+// emulated VPC has one subnet; the default addressing keeps its original
+// metadata, which has no VPC CIDR keys.
+func setMetadataNetwork(ip, mac, subnet, gateway string, e *ec2.Config, g *gce.Config, a *azure.Config) {
+	e.PrivateIP, e.MAC, e.SubnetCIDR = ip, mac, subnet
+	if subnet != network.Subnet || gateway != network.GatewayIP {
+		e.VPCCIDR = subnet
+	}
+	g.PrivateIP, g.MAC, g.SubnetCIDR, g.Gateway = ip, mac, subnet, gateway
+	a.PrivateIP, a.MAC, a.SubnetCIDR = ip, mac, subnet
 }
 
 var dnsLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
@@ -118,8 +140,10 @@ type fabricLease struct {
 	started                    atomic.Bool
 }
 
-func (l *fabricLease) IP() string  { return l.att.IP() }
-func (l *fabricLease) MAC() string { return l.att.MAC() }
+func (l *fabricLease) IP() string      { return l.att.IP() }
+func (l *fabricLease) MAC() string     { return l.att.MAC() }
+func (l *fabricLease) Subnet() string  { return l.att.Subnet() }
+func (l *fabricLease) Gateway() string { return l.att.Gateway() }
 
 func (l *fabricLease) Start(_ context.Context, h NetworkHandlers) (GuestNetwork, error) {
 	if !l.started.CompareAndSwap(false, true) {

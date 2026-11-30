@@ -17,6 +17,13 @@ import (
 	"pouf/internal/vfiouser"
 )
 
+// The ENA serve functions are variables so tests can observe the MAC an
+// endpoint hands the device model without a vfio-user guest.
+var (
+	serveENANetwork         = enavfio.ServeNetwork
+	serveENANetworkMediated = enavfio.ServeNetworkMediated
+)
+
 type enaVFIOEndpoint struct {
 	cancel     context.CancelFunc
 	listener   *net.UnixListener
@@ -25,22 +32,24 @@ type enaVFIOEndpoint struct {
 	closeExtra func()
 }
 
-func startENAVFIO(ctx context.Context, dir string) (*enaVFIOEndpoint, error) {
-	return startENA(ctx, dir, nil, nil)
+// mac is the guest NIC MAC (Config.nicMAC) the device reports to the guest
+// driver: the overlay lease, or the fixed one-guest GuestMAC.
+func startENAVFIO(ctx context.Context, dir string, mac [6]byte) (*enaVFIOEndpoint, error) {
+	return startENA(ctx, dir, mac, nil, nil)
 }
-func startENAMediated(ctx context.Context, dir string, stopGuest func()) (*enaVFIOEndpoint, error) {
+func startENAMediated(ctx context.Context, dir string, mac [6]byte, stopGuest func()) (*enaVFIOEndpoint, error) {
 	if stopGuest == nil {
 		return nil, errors.New("mediated ENA requires process supervision")
 	}
-	return startENA(ctx, dir, stopGuest, nil)
+	return startENA(ctx, dir, mac, stopGuest, nil)
 }
-func startENAMediatedShared(ctx context.Context, dir string, disk *ebsVFIOEndpoint, stopGuest func()) (*enaVFIOEndpoint, error) {
+func startENAMediatedShared(ctx context.Context, dir string, mac [6]byte, disk *ebsVFIOEndpoint, stopGuest func()) (*enaVFIOEndpoint, error) {
 	if disk == nil || disk.mediatedWriter == nil || stopGuest == nil {
 		return nil, errors.New("shared mediated ENA requires an active EBS qtest writer and process supervision")
 	}
-	return startENA(ctx, dir, stopGuest, disk.mediatedWriter)
+	return startENA(ctx, dir, mac, stopGuest, disk.mediatedWriter)
 }
-func startENA(ctx context.Context, dir string, stopGuest func(), sharedWriter *vfiouser.QTestMemoryWriter) (*enaVFIOEndpoint, error) {
+func startENA(ctx context.Context, dir string, mac [6]byte, stopGuest func(), sharedWriter *vfiouser.QTestMemoryWriter) (*enaVFIOEndpoint, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(dir, "ena-vfio.sock"), Net: "unix"})
 	if err != nil {
@@ -99,9 +108,9 @@ func startENA(ctx context.Context, dir string, stopGuest func(), sharedWriter *v
 					_ = peer.Close()
 				} else {
 					if stopGuest != nil {
-						err = enavfio.ServeNetworkMediated(ctx, peer, [6]byte{0x52, 0x54, 0, 0x12, 0x34, 0x56}, stream, ena.MaxQueuePairs+1, enavfio.MediatedOptions{Writer: writer, Translate: func(a uint64, _ int) (uint64, error) { return a, nil }, StopGuest: stopGuest})
+						err = serveENANetworkMediated(ctx, peer, mac, stream, ena.MaxQueuePairs+1, enavfio.MediatedOptions{Writer: writer, Translate: func(a uint64, _ int) (uint64, error) { return a, nil }, StopGuest: stopGuest})
 					} else {
-						err = enavfio.ServeNetwork(ctx, peer, [6]byte{0x52, 0x54, 0, 0x12, 0x34, 0x56}, stream, ena.MaxQueuePairs+1)
+						err = serveENANetwork(ctx, peer, mac, stream, ena.MaxQueuePairs+1)
 					}
 				}
 			}

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 
@@ -37,14 +38,21 @@ type overlayValue struct {
 }
 
 // bOverlay implements overlay(name, provider, egress, egress_allow,
-// egress_dns, mtu).
+// egress_dns, mtu, subnet). An empty subnet keeps the default 10.0.2.0/24.
 func (h *Harness) bOverlay(args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
-	var name, provider, egress string
+	var name, provider, egress, subnetS string
 	egress = "denied"
 	var allowV, dnsV starlark.Value
 	var mtu int
-	if err := starlark.UnpackArgs("overlay", args, kwargs, "name", &name, "provider", &provider, "egress?", &egress, "egress_allow?", &allowV, "egress_dns?", &dnsV, "mtu?", &mtu); err != nil {
+	if err := starlark.UnpackArgs("overlay", args, kwargs, "name", &name, "provider", &provider, "egress?", &egress, "egress_allow?", &allowV, "egress_dns?", &dnsV, "mtu?", &mtu, "subnet?", &subnetS); err != nil {
 		return nil, err
+	}
+	var subnet netip.Prefix
+	if subnetS != "" {
+		var err error
+		if subnet, err = netip.ParsePrefix(subnetS); err != nil {
+			return nil, fmt.Errorf("overlay: subnet %q must be an IPv4 CIDR such as 172.31.16.0/20", subnetS)
+		}
 	}
 	allow, err := strSlice("overlay: egress_allow", allowV)
 	if err != nil {
@@ -90,7 +98,9 @@ func (h *Harness) bOverlay(args starlark.Tuple, kwargs []starlark.Tuple) (starla
 		o.traceF = f
 		egressCfg.Trace = f
 	}
-	fabric, err := network.NewFabric(h.ctx, vmcli.OverlayFabricConfig(name, provider, uint16(mtu), egressCfg))
+	fcfg := vmcli.OverlayFabricConfig(name, provider, uint16(mtu), egressCfg)
+	fcfg.Subnet = subnet
+	fabric, err := network.NewFabric(h.ctx, fcfg)
 	if err != nil {
 		if o.traceF != nil {
 			o.traceF.Close()
@@ -106,7 +116,7 @@ func (h *Harness) bOverlay(args starlark.Tuple, kwargs []starlark.Tuple) (starla
 func (o *overlayValue) String() string { return "overlay(" + o.name + ")" }
 
 func (o *overlayValue) AttrNames() []string {
-	return []string{"name", "provider", "egress", "snapshot", "trace", "dir"}
+	return []string{"name", "provider", "egress", "subnet", "gateway", "snapshot", "trace", "dir"}
 }
 
 func (o *overlayValue) Attr(name string) (starlark.Value, error) {
@@ -117,6 +127,10 @@ func (o *overlayValue) Attr(name string) (starlark.Value, error) {
 		return starlark.String(o.provider), nil
 	case "egress":
 		return starlark.String(o.egress), nil
+	case "subnet":
+		return starlark.String(o.fabric.Subnet().String()), nil
+	case "gateway":
+		return starlark.String(o.fabric.Gateway().String()), nil
 	case "dir":
 		return starlark.String(o.dir), nil
 	case "trace":

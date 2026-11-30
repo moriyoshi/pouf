@@ -147,6 +147,11 @@ func (a *Attacher) Reserve(ctx context.Context, r qemu.NetworkReservation) (qemu
 	}
 	if m.Snapshot != nil {
 		l.last = *m.Snapshot
+		l.subnet, l.gateway = m.Snapshot.Subnet, m.Snapshot.Gateway
+	}
+	if l.subnet == "" || l.gateway == "" {
+		_ = c.Close()
+		return nil, errors.New("overlay daemon sent no subnet and gateway with the lease")
 	}
 	if r.SSH {
 		l.ssh, err = net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", r.SSHPort))
@@ -168,10 +173,12 @@ type lease struct {
 	session      net.Conn
 	id, ip, mac  string
 	port         string
-	errs         chan error
-	startedCh    chan struct{}
-	readerDone   chan struct{}
-	closing      chan struct{}
+	// subnet and gateway are fixed when the lease is made.
+	subnet, gateway string
+	errs            chan error
+	startedCh       chan struct{}
+	readerDone      chan struct{}
+	closing         chan struct{}
 
 	mu       sync.Mutex
 	last     network.Snapshot
@@ -187,6 +194,10 @@ type lease struct {
 
 func (l *lease) IP() string  { return l.ip }
 func (l *lease) MAC() string { return l.mac }
+
+// Subnet and Gateway come from the snapshot the daemon sent with the lease.
+func (l *lease) Subnet() string  { return l.subnet }
+func (l *lease) Gateway() string { return l.gateway }
 
 func (l *lease) fail(err error) {
 	select {

@@ -2,7 +2,11 @@
 
 package report
 
-import "testing"
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
 
 func TestRequiredChecksDetermineStatus(t *testing.T) {
 	cases := []struct {
@@ -34,5 +38,26 @@ func TestErrorPreventsPassedStatus(t *testing.T) {
 	r.Complete()
 	if r.Status != Failed {
 		t.Fatalf("failed report with an error has status %s", r.Status)
+	}
+}
+
+func TestReproducibilityFieldsAreOmittedWhenUnset(t *testing.T) {
+	data, err := json.Marshal(Report{Invocation: &Invocation{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"identity_source", "clock", "seed", "seed_source", "reproduce"} {
+		if strings.Contains(string(data), `"`+key+`"`) {
+			t.Fatalf("%s present when unset: %s", key, data)
+		}
+	}
+	data, err = json.Marshal(Report{InstanceID: "i-0123abcd", IdentitySource: "seed", Clock: "2026-11-30T00:00:00Z", Invocation: &Invocation{Seed: "s", SeedSource: "random", Reproduce: "note"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{`"identity_source":"seed"`, `"clock":"2026-11-30T00:00:00Z"`, `"seed":"s"`, `"seed_source":"random"`, `"reproduce":"note"`} {
+		if !strings.Contains(string(data), field) {
+			t.Fatalf("%s missing: %s", field, data)
+		}
 	}
 }

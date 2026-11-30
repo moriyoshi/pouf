@@ -126,3 +126,75 @@ func TestAzureUserDataFlag(t *testing.T) {
 		t.Fatalf("oversized user data: %v", err)
 	}
 }
+
+func TestReproducibilityFlags(t *testing.T) {
+	in := cliconfig.Inputs{NoUserConfig: true}
+	digest := strings.Repeat("AB", 32)
+	inv, err := Parse("run", []string{"--arch", "amd64", "--profile", "ec2", "--seed", "lab seed", "--instance-id", "i-0123abcd", "--clock", "2026-11-30T09:00:00+09:00", "--image-sha256", digest, "disk.raw"}, &bytes.Buffer{}, in, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := inv.Opts.Config
+	if c.Seed != "lab seed" || c.InstanceID != "i-0123abcd" || c.Clock != "2026-11-30T00:00:00Z" || c.ImageSHA256 != strings.ToLower(digest) {
+		t.Fatalf("config %+v", c)
+	}
+	opts := inv.Opts.Invocation.Options
+	if opts["seed"] != "lab seed" || opts["instance-id"] != "i-0123abcd" || opts["clock"] != "2026-11-30T09:00:00+09:00" || opts["image-sha256"] != digest {
+		t.Fatalf("invocation options %v", opts)
+	}
+	// None of the options is set by default.
+	inv, err = Parse("run", []string{"--arch", "amd64", "disk.raw"}, &bytes.Buffer{}, in, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := inv.Opts.Config; c.Seed != "" || c.InstanceID != "" || c.Clock != "" || c.ImageSHA256 != "" {
+		t.Fatalf("defaults %+v", c)
+	}
+	for _, key := range []string{"seed", "instance-id", "clock", "image-sha256"} {
+		if _, ok := inv.Opts.Invocation.Options[key]; ok {
+			t.Fatalf("%s recorded without being set", key)
+		}
+	}
+}
+
+func TestReproducibilityFlagsFromConfigFile(t *testing.T) {
+	cfg := filepath.Join(t.TempDir(), "pouf.toml")
+	body := "[profiles.pinned]\nextends = \"gce\"\nseed = \"file seed\"\ninstance-id = \"42\"\nclock = \"2030-01-01T00:00:00Z\"\n"
+	if err := os.WriteFile(cfg, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	inv, err := Parse("run", []string{"--arch", "amd64", "x.raw"}, &bytes.Buffer{}, cliconfig.Inputs{Files: []string{cfg}, NoUserConfig: true, Profile: "pinned"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := inv.Opts.Config; c.Seed != "file seed" || c.InstanceID != "42" || c.Clock != "2030-01-01T00:00:00Z" || c.Profile != "gce" {
+		t.Fatalf("config %+v", c)
+	}
+}
+
+func TestReproducibilityFlagsRejectInvalidValues(t *testing.T) {
+	in := cliconfig.Inputs{NoUserConfig: true}
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--profile", "ec2", "--instance-id", "i-123"}, "EC2 --instance-id"},
+		{[]string{"--profile", "ec2", "--instance-id", "i-0123456789ABCDEF0"}, "EC2 --instance-id"},
+		{[]string{"--profile", "gce", "--instance-id", "0"}, "GCE --instance-id"},
+		{[]string{"--profile", "gce", "--instance-id", "i-0123abcd"}, "GCE --instance-id"},
+		{[]string{"--profile", "azure", "--instance-id", "not-a-uuid"}, "Azure --instance-id"},
+		{[]string{"--network", "none", "--instance-id", "i-0123abcd"}, "--instance-id requires"},
+		{[]string{"--clock", "2026-11-30"}, "--clock"},
+		{[]string{"--clock", "2026-11-30T00:00:00"}, "--clock"},
+		{[]string{"--clock", "2026-11-30T00:00:00.25Z"}, "whole seconds"},
+		{[]string{"--image-sha256", "abc"}, "--image-sha256"},
+		{[]string{"--image-sha256", strings.Repeat("z", 64)}, "--image-sha256"},
+		{[]string{"--seed", "two\nlines"}, "--seed"},
+		{[]string{"--seed", strings.Repeat("s", 257)}, "--seed"},
+	} {
+		args := append(append([]string{"--arch", "amd64"}, tc.args...), "disk.raw")
+		if _, err := Parse("run", args, &bytes.Buffer{}, in, nil); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%q: error %v, want %q", tc.args, err, tc.want)
+		}
+	}
+}

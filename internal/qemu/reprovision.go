@@ -64,9 +64,15 @@ func reprovision(ctx context.Context, opts RunOptions, cfg Config, r *report.Rep
 	second.ReprovisionCommands = nil
 	second.OutputRoot = r.Directory
 	second.Image = snapshot
-	// Force a fresh identity even when a caller supplied the first instance ID.
+	// Force a fresh identity even when a caller supplied the first instance
+	// ID: the second instance derives its own from the shared seed. The
+	// pinned source digest applied to the first instance's image, not to
+	// the captured one.
 	second.Metadata.InstanceID = ""
 	second.GCEMetadata.InstanceID = ""
+	second.Config.InstanceID = ""
+	second.Config.ImageSHA256 = ""
+	second.identityKind = KindReprovisionedInstanceID
 	if opts.ReprovisionUserData != nil {
 		if cfg.Profile == "gce" {
 			second.GCEMetadata.UserData = opts.ReprovisionUserData

@@ -12,6 +12,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"regexp"
 	"sort"
 	"strconv"
@@ -38,6 +39,10 @@ type Config struct {
 	Hostname            string
 	PrivateIP           string
 	MAC                 string
+	// SubnetCIDR and Gateway are the network-interfaces/0 subnet (reported
+	// as subnetmask) and gateway; empty means 10.0.2.0/24 and 10.0.2.2.
+	SubnetCIDR string
+	Gateway    string
 	// MTU is the network-interfaces/0/mtu value. It must match the MTU the
 	// runner's isolated network advertises; zero selects 1500.
 	MTU        int
@@ -119,6 +124,20 @@ func New(c Config, trace io.Writer) (*Service, error) {
 	if mac, err := net.ParseMAC(c.MAC); err != nil || len(mac) != 6 {
 		return nil, fmt.Errorf("MAC must be Ethernet")
 	}
+	if c.SubnetCIDR == "" {
+		c.SubnetCIDR = "10.0.2.0/24"
+	}
+	subnet, err := netip.ParsePrefix(c.SubnetCIDR)
+	if err != nil || !subnet.Addr().Is4() || subnet != subnet.Masked() {
+		return nil, fmt.Errorf("subnet CIDR %q must be an IPv4 network such as 10.0.2.0/24", c.SubnetCIDR)
+	}
+	if c.Gateway == "" {
+		c.Gateway = "10.0.2.2"
+	}
+	if gw, err := netip.ParseAddr(c.Gateway); err != nil || !gw.Is4() {
+		return nil, fmt.Errorf("gateway %q must be IPv4", c.Gateway)
+	}
+	subnetMask := net.IP(net.CIDRMask(subnet.Bits(), 32)).String()
 	if c.MTU == 0 {
 		c.MTU = 1500
 	}
@@ -171,8 +190,8 @@ func New(c Config, trace io.Writer) (*Service, error) {
 			"machine-type": prefix + "/machineTypes/pouf.local",
 			"attributes":   attr, "service-accounts": directory{}, "tags": []string{},
 			"network-interfaces": sequence{directory{
-				"ip": c.PrivateIP, "mac": c.MAC, "gateway": "10.0.2.2", "mtu": c.MTU,
-				"network": prefix + "/networks/pouf-local", "subnetmask": "255.255.255.0",
+				"ip": c.PrivateIP, "mac": c.MAC, "gateway": c.Gateway, "mtu": c.MTU,
+				"network": prefix + "/networks/pouf-local", "subnetmask": subnetMask,
 				"access-configs": sequence{},
 			}},
 		},

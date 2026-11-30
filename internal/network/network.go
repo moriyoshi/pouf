@@ -16,6 +16,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -89,9 +90,9 @@ type Snapshot struct {
 	SSHAddress         string `json:"ssh_address,omitempty"`
 	Egress             string `json:"egress"`
 	// Overlay and InstanceName identify an overlay attachment, and
-	// LeasePrefix is its DHCP lease prefix length (24, or 32 on a GCE
-	// overlay). They are empty for the one-guest private network, which
-	// always leases a /24 of Subnet.
+	// LeasePrefix is its DHCP lease prefix length (the subnet's, or 32 on a
+	// GCE overlay). They are empty for the one-guest private network, which
+	// always leases a /24 of the default Subnet.
 	Overlay             string `json:"overlay,omitempty"`
 	InstanceName        string `json:"instance_name,omitempty"`
 	LeasePrefix         int    `json:"lease_prefix,omitempty"`
@@ -247,20 +248,13 @@ func (n *Network) DialGuestSSH(ctx context.Context) (net.Conn, error) {
 }
 
 // guestReplyRoutable reports whether a reply to a guest-supplied source
-// address can be routed: the private stack routes only unicast hosts of the
-// guest subnet. The gateway's own address is excluded as a spoofed source.
+// address can be routed on the default subnet; see addressing.replyRoutable.
 func guestReplyRoutable(ip net.IP) bool {
-	ip4 := ip.To4()
-	_, subnet, _ := net.ParseCIDR(Subnet)
-	if ip4 == nil || !subnet.Contains(ip4) {
-		return false
-	}
-	last := make(net.IP, len(subnet.IP))
-	for i := range last {
-		last[i] = subnet.IP[i] | ^subnet.Mask[i]
-	}
-	return !ip4.Equal(subnet.IP) && !ip4.Equal(last) && !ip4.Equal(net.ParseIP(GatewayIP))
+	a, _ := newAddressing(netip.Prefix{}, "")
+	return a.replyRoutable(ip)
 }
+
+func (f *Fabric) guestReplyRoutable(ip net.IP) bool { return f.addr.replyRoutable(ip) }
 
 // parseARP accepts only Ethernet/IPv4 ARP packets with the standard address
 // lengths. Invalid or unrelated frames are ignored by the diagnostic observer.

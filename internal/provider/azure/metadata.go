@@ -14,6 +14,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"regexp"
 	"strconv"
 	"strings"
@@ -24,13 +25,16 @@ import (
 )
 
 type Config struct {
-	VMID       string
-	Hostname   string
-	AdminUser  string
-	Location   string
-	Zone       string
-	PrivateIP  string
-	MAC        string
+	VMID      string
+	Hostname  string
+	AdminUser string
+	Location  string
+	Zone      string
+	PrivateIP string
+	MAC       string
+	// SubnetCIDR is the IMDS interface subnet (address and prefix); empty
+	// means 10.0.2.0/24.
+	SubnetCIDR string
 	PublicKeys []string
 	// UserData is the OVF custom data on the provisioning media. Azure
 	// never serves custom data through IMDS.
@@ -112,6 +116,12 @@ func New(c Config, metadataTrace, wireTrace io.Writer) (*Service, error) {
 	}
 	if c.MAC == "" {
 		c.MAC = "52:54:00:12:34:56"
+	}
+	if c.SubnetCIDR == "" {
+		c.SubnetCIDR = "10.0.2.0/24"
+	}
+	if p, err := netip.ParsePrefix(c.SubnetCIDR); err != nil || !p.Addr().Is4() || p != p.Masked() {
+		return nil, errors.New("Azure subnet CIDR must be an IPv4 network such as 10.0.2.0/24")
 	}
 	if ip := net.ParseIP(c.PrivateIP); ip == nil || ip.To4() == nil {
 		return nil, errors.New("Azure private IP must be IPv4")
@@ -290,6 +300,13 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(rw).Encode(value)
 }
 
+// azureSubnet is one IMDS ipv4.subnet entry: the network address and the
+// prefix length as a string, as IMDS reports them.
+func azureSubnet(cidr string) map[string]any {
+	p := netip.MustParsePrefix(cidr)
+	return map[string]any{"address": p.Addr().String(), "prefix": strconv.Itoa(p.Bits())}
+}
+
 // instance is the static instance document for an accepted api-version.
 func (s *Service) instance(version string) map[string]any {
 	c := s.config
@@ -311,7 +328,7 @@ func (s *Service) instance(version string) map[string]any {
 		"compute": compute,
 		"network": map[string]any{"interface": []any{map[string]any{
 			"macAddress": strings.ToUpper(strings.ReplaceAll(c.MAC, ":", "")),
-			"ipv4":       map[string]any{"ipAddress": []any{map[string]any{"privateIpAddress": c.PrivateIP, "publicIpAddress": ""}}, "subnet": []any{map[string]any{"address": "10.0.2.0", "prefix": "24"}}},
+			"ipv4":       map[string]any{"ipAddress": []any{map[string]any{"privateIpAddress": c.PrivateIP, "publicIpAddress": ""}}, "subnet": []any{azureSubnet(c.SubnetCIDR)}},
 			"ipv6":       map[string]any{"ipAddress": []any{}},
 		}}},
 	}

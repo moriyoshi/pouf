@@ -25,7 +25,7 @@ import (
 
 func TestAzureARM64TCGArgs(t *testing.T) {
 	c := Config{Arch: "arm64", Boot: "uefi", Accel: "tcg", CPUs: 1, MemoryMiB: 1024, Network: "isolated", RootDevice: "virtio", NetworkDevice: "virtio"}
-	args, err := azureARM64TCGArgs(c.Args("/tmp/boot", "/tmp/vars"), "/tmp/plugin", "/tmp/disk", "/tmp/install,er")
+	args, err := azureARM64TCGArgs(c.Args("/tmp/boot", "/tmp/vars"), "/tmp/plugin", "/tmp/disk", "/tmp/install,er", c.nicMAC())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,10 +38,10 @@ func TestAzureARM64TCGArgs(t *testing.T) {
 	if strings.Contains(joined, "virtio-net-pci,netdev=pouf-net") || strings.Contains(joined, "stream,id=pouf-net") {
 		t.Fatal("generic network was not removed")
 	}
-	if _, err := azureARM64TCGArgs(c.Args("/tmp/boot", "/tmp/vars"), "/tmp/plugin", "/tmp/disk,bad", "/tmp/install"); err == nil {
+	if _, err := azureARM64TCGArgs(c.Args("/tmp/boot", "/tmp/vars"), "/tmp/plugin", "/tmp/disk,bad", "/tmp/install", c.nicMAC()); err == nil {
 		t.Fatal("accepted plugin option injection")
 	}
-	if _, err := azureARM64TCGArgs(nil, "/tmp/plugin", "/tmp/disk", "/tmp/install"); err == nil {
+	if _, err := azureARM64TCGArgs(nil, "/tmp/plugin", "/tmp/disk", "/tmp/install", c.nicMAC()); err == nil {
 		t.Fatal("accepted unexpected frontend")
 	}
 }

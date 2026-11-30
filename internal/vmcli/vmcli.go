@@ -125,6 +125,10 @@ type Flags struct {
 	EgressDNS                  clikit.List   `name:"egress-dns" placeholder:"ADDR[:PORT]" help:"upstream DNS resolver with --egress public (port 53 by default); repeatable"`
 	InstanceName               string        `name:"instance-name" help:"instance name on an overlay network; also its DNS name NAME.pouf.internal"`
 	NetworkMTU                 int           `name:"network-mtu" help:"isolated network and DHCP MTU (68-9001; device limits and defaults apply)"`
+	Seed                       string        `name:"seed" placeholder:"STRING" help:"derive every identity not pinned by --instance-id from this seed (1-256 bytes of text, used verbatim as an HMAC key); default: a random seed recorded in report.json"`
+	InstanceID                 string        `name:"instance-id" help:"explicit provider instance ID: EC2 i- plus 8 or 17 lowercase hex digits, GCE a nonzero decimal uint64, Azure a lowercase UUID (overrides --seed)"`
+	Clock                      string        `name:"clock" placeholder:"RFC3339" help:"start the guest RTC at this time, for example 2026-11-30T00:00:00Z (whole seconds; guest time still advances)"`
+	ImageSHA256                string        `name:"image-sha256" placeholder:"HEX" help:"required SHA-256 of the source image; a mismatch fails the run before the guest starts"`
 	Metadata                   string        `name:"metadata" help:"ec2, gce, azure, or none; defaults to the selected profile, otherwise ec2"`
 	SSH                        bool          `name:"ssh" help:"forward an automatically assigned loopback port to guest SSH"`
 	SSHPort                    int           `name:"ssh-port" help:"loopback port for guest SSH (nonzero enables forwarding; --ssh uses an automatic port)"`
@@ -200,6 +204,10 @@ func (v *Flags) Invocation(command string) (*Invocation, error) {
 		EgressDNS:                  v.EgressDNS,
 		InstanceName:               v.InstanceName,
 		NetworkMTU:                 v.NetworkMTU,
+		Seed:                       v.Seed,
+		InstanceID:                 v.InstanceID,
+		Clock:                      v.Clock,
+		ImageSHA256:                v.ImageSHA256,
 		Metadata:                   v.Metadata,
 		SSH:                        v.SSH,
 		SSHPort:                    v.SSHPort,

@@ -84,13 +84,16 @@ func attachTestPort(t *testing.T, f *Fabric, cfg AttachConfig, withStack bool) *
 		if err := p.stack.CreateNIC(1, ethernet.New(link)); err != nil {
 			t.Fatal(err)
 		}
-		if err := addAddress(p.stack, att.IP(), 24); err != nil {
+		// The guest starts on its lease with the subnet's mask, as if
+		// configured by a /N DHCP lease; applyLease can reconfigure it.
+		subnet := f.Subnet()
+		if err := addAddress(p.stack, att.IP(), subnet.Bits()); err != nil {
 			t.Fatal(err)
 		}
 		p.stack.SetRouteTable([]tcpip.Route{
-			{Destination: tcpip.AddressWithPrefix{Address: address("10.0.2.0"), PrefixLen: 24}.Subnet(), NIC: 1},
+			{Destination: tcpip.AddressWithPrefix{Address: address(subnet.Addr().String()), PrefixLen: subnet.Bits()}.Subnet(), NIC: 1},
 			{Destination: tcpip.AddressWithPrefix{Address: address("255.255.255.255"), PrefixLen: 32}.Subnet(), NIC: 1},
-			{Destination: tcpip.AddressWithPrefix{Address: address("0.0.0.0"), PrefixLen: 0}.Subnet(), Gateway: address(GatewayIP), NIC: 1},
+			{Destination: tcpip.AddressWithPrefix{Address: address("0.0.0.0"), PrefixLen: 0}.Subnet(), Gateway: address(f.Gateway().String()), NIC: 1},
 		})
 	}
 	var wg sync.WaitGroup
@@ -197,7 +200,7 @@ func (p *testPort) get(url string) (int, string, error) {
 
 func (p *testPort) dns(name string) (net.IP, dnsmessage.RCode) {
 	p.t.Helper()
-	conn, err := gonet.DialUDP(p.stack, nil, &tcpip.FullAddress{NIC: 1, Addr: address(GatewayIP), Port: 53}, ipv4.ProtocolNumber)
+	conn, err := gonet.DialUDP(p.stack, nil, &tcpip.FullAddress{NIC: 1, Addr: address(p.att.Gateway()), Port: 53}, ipv4.ProtocolNumber)
 	if err != nil {
 		p.t.Fatal(err)
 	}

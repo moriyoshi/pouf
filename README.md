@@ -168,6 +168,11 @@ Ubuntu guest test compared the Hyper-V PTP clock with host UTC from the local
 metadata service; it does not establish long-term accuracy.
 With `--verify-provisioning`, `--verify-shutdown` requests a graceful VMBus
 shutdown and verifies both the guest acknowledgement and the KVM power-off.
+If the guest does not answer the shutdown request within the service's
+10-second request timeout, the ARM64 run fails at once with `shutdown_error`
+set instead of waiting for `--timeout`; a reply that arrives later is counted
+in `shutdown.late_replies` and is not an acknowledgement. `pouf msvm-x64`
+still waits for its deadline.
 When a serial marker is supplied, `--verify-guest-network` also requires a
 subsequent ICMP echo reply from the isolated guest at `10.0.2.15`. A timeout
 can mean that the guest blocks ICMP or uses a different address.
@@ -196,7 +201,10 @@ pouf msvm-x64 --image /path/to/disk.raw \
   --expect-serial 'login:' --verify-guest-network --timeout 5m
 ```
 
-The bundle includes the firmware notice and QEMU data. Its manifest detects
+The bundle includes the firmware notice and QEMU data. It also carries pouf's
+`LICENSE-MIT` and `LICENSE-APACHE`, QEMU's `COPYING`, `COPYING.LIB` and
+`LICENSE` (as `QEMU-*`) from the pinned source archive, and a `NOTICE` naming
+each component's license and the QEMU source URL and SHA-256. Its manifest detects
 accidental replacement of QEMU, the plugin or firmware; it does not
 authenticate an untrusted bundle. The runner:
 - compares the firmware bytes it loads with the manifest (`firmware_sha256`);
@@ -917,6 +925,10 @@ The independent gVNIC, ENA and EBS endpoints expose interrupts retained before
 eventfd assignment or during explicit vfio-user masking in their MSI-X pending
 arrays. Events already handed to QEMU are outside that backend pending state;
 the tested QEMU does not forward MSI-X table remasking as a mask action.
+This is the supported limit: QEMU 11.1.3 masks a vector with an assigned
+eventfd on its own side and sends the backend neither the table write nor a
+vfio-user `MASK` action. The backend therefore cannot report a pending bit
+for such a vector. The interrupt is delivered once the guest unmasks it.
 Broader guest and workload compatibility remain unverified. The opt-in tests
 `TestGCEVFIOGuestBoot` and `TestGCEVFIOARM64GuestBoot` use
 `POUF_GVNIC_VFIO_IMAGE` or `POUF_GVNIC_VFIO_ARM64_IMAGE`, respectively,
@@ -1136,6 +1148,20 @@ expression must not match empty output. The guest must already send the marker
 to its serial console. Matching uses a rolling
 64 KiB window, including markers split across writes. QMP startup alone never
 counts as guest boot.
+
+### Reproducible runs
+
+pouf randomizes each run's instance identity. Four options pin what it would otherwise vary, from the command line or from config files and profiles (keys `seed`, `instance-id`, `clock`, `image-sha256`):
+
+- `--seed STRING` derives the EC2 instance ID, GCE instance ID or Azure VM ID, and the SMBIOS identity that follows from it. STRING is 1 to 256 bytes of text, used verbatim (not hex-decoded). Without it, pouf draws a random seed and records it as `invocation.seed` with `seed_source: "random"`; passing that value back as `--seed` reproduces the identities. Guests on one overlay that share a seed still get distinct IDs, because the instance name is part of the derivation.
+- `--instance-id VALUE` sets the ID explicitly and overrides `--seed`. The format depends on the provider: EC2 takes `i-` plus 8 or 17 lowercase hex digits, GCE a nonzero decimal integer, and Azure a lowercase UUID. With `--verify-reprovisioning` it applies to the first instance only; the second always derives a fresh ID from the seed.
+- `--clock 2030-01-01T00:00:00Z` starts the guest RTC at that time, via QEMU `-rtc base=`. The value is RFC 3339 with whole seconds, converted to UTC. Guest time keeps advancing from there. The guest can still move it:
+  - systemd advances a clock that is earlier than its own build time ("System time before build time, advancing clock"), so pin a time after the guest's systemd build;
+  - on x86 KVM the paravirtual clock reports host time;
+  - time synchronization can correct it.
+- `--image-sha256 HEX` fails the run before QEMU starts, with a failed required `image-digest` check, if the source image's SHA-256 differs.
+
+SSH verification keys, IMDS tokens and guest-side randomness are not pinned. `pouf msvm` and `pouf msvm-x64` do not take these options yet. `e2e/scenarios/reproducible.star` checks the pins from inside a guest.
 
 ## Configuration files and profiles
 
@@ -1367,8 +1393,42 @@ becomes the GCE instance name and the Azure hostname.
 
 ### Run several VMs together: `pouf cluster`
 
-`pouf cluster SPEC.json` starts every instance of a spec in one process on one
-overlay and waits for all of them:
+A `version: 1` spec describes a whole multi-VM environment in one file:
+- images and their digests, profiles and arguments;
+- per-instance IPs, identities and clocks;
+- inline or file inputs (user data, SSH key, GCE startup script and metadata, Azure user data);
+- GCE project metadata, the subnet and the seed.
+
+```yaml
+version: 1
+overlay: lab
+provider: ec2
+report_dir: out/lab
+defaults:
+  image: debian-12.qcow2
+  args: [--verify-provisioning, --ssh-user, debian, --arch, amd64, --boot, bios]
+instances:
+  - name: a
+    ip: 10.0.2.20
+    args: [--assert-command, "getent hosts b.pouf.internal"]
+  - name: b
+    user_data_file: b-user-data.yaml
+```
+
+```sh
+bin/pouf cluster --timeout 20m lab.yaml                         # run to completion (also: pouf cluster check)
+bin/pouf cluster --report-dir out/lab-2 out/lab/resolved.yaml   # reproduce it
+bin/pouf cluster up lab.yaml                                    # keep it running; Ctrl-C or:
+bin/pouf cluster ls
+bin/pouf cluster down lab
+```
+
+- Relative paths in a version 1 spec resolve against the spec's directory.
+- Leases are reserved in spec order before anything boots.
+- Each run writes `report_dir/resolved.yaml`, a lockfile that pins the seed, leases, instance IDs, image digests and input digests.
+- Every key is described in [docs/OVERLAY.md](docs/OVERLAY.md#multi-vm-runs-pouf-cluster).
+
+A spec without `version` keeps the earlier format, shown below: `args` are relative to the current directory, leases are first come, and no lockfile is written.
 
 ```json
 {
@@ -1386,11 +1446,7 @@ overlay and waits for all of them:
 }
 ```
 
-```sh
-bin/pouf cluster --timeout 20m lab.json
-```
-
-Spec fields:
+Legacy spec fields (version 1 adds `subnet`, `seed`, `clock`, `defaults`, `project` and the instance keys in docs/OVERLAY.md):
 
 | Field | Meaning |
 | --- | --- |
@@ -1440,7 +1496,10 @@ bin/pouf network ls          # live overlays and their attached instances
 bin/pouf network down lab    # stop the overlay
 ```
 
-`network up` takes `--name`, `--provider` and an optional `--mtu`. It also takes
+`network up` takes `--name`, `--provider`, an optional `--mtu` and an optional
+`--subnet CIDR`: an IPv4 subnet from `/16` to `/28` with its gateway at the first
+host address. The default is `10.0.2.0/24` with gateway `10.0.2.2`. Reserved
+addresses follow the provider (see docs/OVERLAY.md "Addressing"). It also takes
 `--egress public`, `--egress-allow`, `--egress-dns` and `--egress-trace FILE`.
 The egress trace defaults to `egress.jsonl` in the overlay's runtime directory.
 `pouf network ls` shows each overlay's egress label. It refuses to
@@ -2084,6 +2143,11 @@ directories private and remove them when no longer needed.
 
 ## Reports and artifacts
 
+`report.json` records:
+- `instance_id`, with `identity_source` (`explicit` or `seed`);
+- `clock`, when pinned;
+- in `invocation`: the `seed`, its `seed_source` (`flag` or `random`) and a `reproduce` note.
+
 Runs retain private artifact directories under `.pouf/runs/run-*/`, or the
 parent supplied with `--output DIR`:
 
@@ -2269,6 +2333,8 @@ sections below describe what each one establishes:
 | `smoke.star` | One guest is provisioned, reports the expected architecture, and cloud-init is done. |
 | `overlay-two-guests.star` | Two guests on one EC2 overlay each read their own IMDSv2 instance ID (matching cloud-init's cache, distinct between them), then resolve, connect to (TCP port 22) and ping the peer by name. |
 | `overlay-gce.star` | Two guests on one GCE overlay get `/32` leases with the default route via the gateway. Each reads its own GCE metadata (`instance/id` matching cloud-init's cache, hostname, interface IP), then resolves, connects to (TCP port 22) and pings the peer by name through the gateway MAC. |
+| `overlay-subnet.star` | Two guests on an EC2 overlay with subnet `172.31.16.0/20`, one at a fixed address. Each sees its address, the `/20` mask and the default route via `172.31.16.1`, and IMDS reports `local-ipv4` and the subnet CIDR. Each then reaches the peer by name. |
+| `reproducible.star` | A guest pinned with `--seed`, `--clock` and `--image-sha256` sees the seed-derived instance ID through IMDS, and its system clock and RTC start at the pinned time. A run with a wrong digest fails before QEMU starts. |
 | `egress.star` | With `--egress public`:<ul><li>`deb.debian.org` resolves through DNS forwarding, and an HTTP fetch returns 200;</li><li>link-local `169.254.170.2`, the Azure WireServer, a private address and one of the host's addresses are each refused within 5 s;</li><li>`ping` to an outside address fails;</li><li>`egress.jsonl` records the fetch and each denial's reason.</li></ul> |
 | `overlay-egress.star` | Two guests on an egress-enabled overlay each fetch, reach the peer and see denials refused. The shared trace attributes every flow to its instance. |
 | `ec2-provisioning.star`, `gce-provisioning.star`, `azure-provisioning.star` | Per provider, user data, a caller-supplied SSH key and a serial marker are delivered and verified. A second guest whose workload exits 7 must produce a failed report while every provisioning check passes. EC2 takes `POUF_TEST_NVME=1` (NVMe root) or `POUF_TEST_ENA=1` with `POUF_ENA_QEMU` (amd64, ENA). Azure also checks `--azure-user-data` from inside the guest through IMDS, and needs `xorriso`. |
@@ -2555,13 +2621,22 @@ Some files carry a different license in their SPDX header:
 Files without an SPDX header, including the fixtures under `testdata/`, are
 covered by the dual license.
 
-The QEMU builds produced by Bazel (`//:qemu_*`, and the `pouf msvm-x64`
+The QEMU builds produced by Bazel (`//:qemu_*` and the `pouf msvm-x64`
 bundle) contain QEMU, so each is distributed under QEMU's GPL-2.0 as a whole.
 Anyone who distributes those binaries must make the corresponding source
-available: the pinned QEMU source, the files in `contrib/qemu/` and the Go
-C-archive sources. The Go code linked into QEMU (`cmd/pouf-vmbus-qemu`,
-`cmd/pouf-ena-qemu`) uses only pouf's own packages, the Go standard library
-and `golang.org/x` (BSD-3-Clause). Under the MIT option it is
+available. How pouf code reaches each build:
+
+- The native KVM VMBus QEMU (`//contrib/qemu:qemu`) links the VMBus Go
+  archive (`cmd/pouf-vmbus-qemu`) and the GPL-2.0-or-later device models.
+- `qemu_nitro_tcg`, `qemu_gce_tcg` and `qemu_provider_arm64_tcg` link the
+  ENA/gVNIC Go archive (`cmd/pouf-ena-qemu`) and the BSD-3-Clause device models.
+- The plugin builds (`qemu_plugin_tcg`, `qemu_plugin_arm64_tcg`) and the
+  msvm-x64 bundle are unmodified upstream QEMU. pouf's VMBus code is in a
+  separately loaded TCG plugin. The bundle ships QEMU's license texts and a
+  `NOTICE` naming the exact QEMU source archive.
+
+The Go archives use only pouf's own packages, the Go standard library and
+`golang.org/x` (BSD-3-Clause), so under the MIT option they are
 GPL-2.0-compatible. The `pouf` CLI itself does not link QEMU. Its third-party
 dependencies are permissively licensed: gVisor (Apache-2.0), go.starlark.net
 (BSD-3-Clause), kong (MIT), BurntSushi/toml (MIT), go.yaml.in/yaml (MIT and

@@ -91,20 +91,20 @@ Scenarios are Starlark with top-level `for`/`if` and reassignment of globals ena
 ### overlay
 
 ```
-overlay(name, provider, egress="denied", egress_allow=[], egress_dns=[], mtu=0)
+overlay(name, provider, egress="denied", egress_allow=[], egress_dns=[], mtu=0, subnet="")
 ```
 
-Creates an in-process overlay network (`network.NewFabric`), the same fabric `pouf cluster` uses. `name` is a lowercase DNS label; `provider` is `ec2`, `gce`, `azure` or `none` and selects the metadata services; every VM on the overlay must use the same metadata provider. `egress = "public"` relays guest TCP and UDP to real networks under the egress policy (`egress_allow` adds private IPv4 CIDRs, `egress_dns` sets upstream resolvers) and requires `--allow-internet`. `mtu` of 0 selects the default.
+Creates an in-process overlay network (`network.NewFabric`), the same fabric `pouf cluster` uses. `name` is a lowercase DNS label; `provider` is `ec2`, `gce`, `azure` or `none` and selects the metadata services; every VM on the overlay must use the same metadata provider. `egress = "public"` relays guest TCP and UDP to real networks under the egress policy (`egress_allow` adds private IPv4 CIDRs, `egress_dns` sets upstream resolvers) and requires `--allow-internet`. `mtu` of 0 selects the default. `subnet` (a CIDR, `/16` to `/28`) gives the overlay a custom subnet with its gateway at `.1` (docs/OVERLAY.md "Addressing"); the value has `.subnet` and `.gateway` attributes.
 
 Value attributes and methods: `.name`, `.provider`, `.egress`, `.dir`, `.trace()` (the `egress.jsonl` records written so far, as a list of dicts with `time`, `instance`, `proto`, `dst`, `verdict`, `reason`, `bytes_to_host`, `bytes_to_guest` and `duration_ms`; empty when egress is denied) and `.snapshot()` (the fabric snapshot as a dict: `provider`, `subnet`, `lease_prefix`, `gateway`, `dns`, `mtu`, `egress`, `attachments`).
 
 ### vm
 
 ```
-vm(name, image, args=[], profile="", config=[], overlay=None)
+vm(name, image, args=[], profile="", config=[], overlay=None, ip="")
 ```
 
-Defines a VM without starting it. Boot it with `start` (held after verification) or `run` (to completion, without a hold). `args` are `pouf check` arguments, parsed by the same code as `pouf check` (`internal/vmcli`), with `--output`, and with an overlay also `--network overlay:NAME` and `--instance-name NAME`, supplied by the harness first; overriding them is an error. `image` is the guest disk image. `profile` and `config` (a list of files) are applied as `--profile` and `--config`; the user configuration directory is not read, so a scenario does not depend on the host's `~/.config`. Without `overlay` the guest gets pouf's default isolated network.
+Defines a VM without starting it. Boot it with `start` (held after verification) or `run` (to completion, without a hold). `args` are `pouf check` arguments, parsed by the same code as `pouf check` (`internal/vmcli`), with `--output`, and with an overlay also `--network overlay:NAME` and `--instance-name NAME`, supplied by the harness first; overriding them is an error. `image` is the guest disk image. `profile` and `config` (a list of files) are applied as `--profile` and `--config`; the user configuration directory is not read, so a scenario does not depend on the host's `~/.config`. Without `overlay` the guest gets pouf's default isolated network. A VM on an overlay reserves its lease when it is defined: `ip`, or the next free address. Leases therefore follow definition order, whatever the start order. `ip` requires `overlay`.
 
 `start` requires a verification mode (`--verify-provisioning` with `--ssh-user`, `--verify-guest-agent`, or a profile or config file that enables one), because hold mode needs it, and rejects `--verify-reprovisioning`. `run` accepts any `pouf check` options, including serial-only runs and reprovisioning. `--egress public` requires `--allow-internet`.
 
