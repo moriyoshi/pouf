@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 package network
 
 import (
@@ -46,6 +48,12 @@ type FabricConfig struct {
 	Metadata, WireServer, HostPlugin bool
 	// Egress enables policy-controlled egress; nil denies it.
 	Egress *EgressConfig
+	// LeasePrefix is the prefix length of each DHCP lease: 24 (the subnet
+	// mask of 10.0.2.0/24) or 32 (a host lease whose gateway is reached
+	// through RFC 3442 classless static routes, as on Compute Engine). 0
+	// selects the provider's VPC behavior: 32 for "gce", 24 otherwise. The
+	// one-guest network of New always leases a /24.
+	LeasePrefix int
 }
 
 // AttachConfig describes one guest port.
@@ -78,6 +86,9 @@ type FabricSnapshot struct {
 	Gateway  string `json:"gateway"`
 	DNS      string `json:"dns"`
 	MTU      uint16 `json:"mtu"`
+	// LeasePrefix is the prefix length of the DHCP leases; Subnet stays the
+	// VPC subnet range either way.
+	LeasePrefix int `json:"lease_prefix"`
 	// Egress is "denied" or the egress label (for example "public" or
 	// "public+allow:10.1.0.0/16"); EgressTraceDropped counts trace records
 	// that were not written.
@@ -183,7 +194,7 @@ func (f *Fabric) Config() FabricConfig { return f.cfg }
 func attachmentInfo(f *Fabric, name, ip, mac string) Snapshot {
 	s := Snapshot{MTU: f.cfg.MTU, Mode: "isolated", Subnet: Subnet, GuestIP: ip, GuestMAC: mac, Gateway: GatewayIP, DNS: f.dns, Egress: "denied"}
 	if !f.legacy {
-		s.Mode, s.Overlay, s.InstanceName = "overlay", f.cfg.Name, name
+		s.Mode, s.Overlay, s.InstanceName, s.LeasePrefix = "overlay", f.cfg.Name, name, f.cfg.LeasePrefix
 	}
 	return s
 }
@@ -195,11 +206,25 @@ func newFabric(ctx context.Context, cfg FabricConfig, legacy bool) (_ *Fabric, e
 	if cfg.MTU < 68 || cfg.MTU > MaxMTU {
 		return nil, fmt.Errorf("network MTU must be between 68 and %d", MaxMTU)
 	}
-	if !legacy {
+	if legacy {
+		// The one-guest network keeps its validated /24 lease for every
+		// provider, GCE included.
+		cfg.LeasePrefix = 24
+	} else {
 		switch cfg.Provider {
 		case "", "ec2", "gce", "azure":
 		default:
 			return nil, fmt.Errorf("unknown fabric provider %q", cfg.Provider)
+		}
+		switch cfg.LeasePrefix {
+		case 0:
+			cfg.LeasePrefix = 24
+			if cfg.Provider == "gce" {
+				cfg.LeasePrefix = 32
+			}
+		case 24, 32:
+		default:
+			return nil, fmt.Errorf("fabric lease prefix must be 24 or 32, not %d", cfg.LeasePrefix)
 		}
 		if cfg.WireServer && (cfg.Provider != "azure" || !cfg.Metadata) {
 			return nil, fmt.Errorf("WireServer requires Azure metadata")
@@ -470,7 +495,7 @@ func (f *Fabric) Snapshot() FabricSnapshot {
 	f.mu.RLock()
 	atts := slices.Clone(f.atts)
 	f.mu.RUnlock()
-	s := FabricSnapshot{Provider: f.cfg.Provider, Subnet: Subnet, Gateway: GatewayIP, DNS: f.dns, MTU: f.cfg.MTU, Egress: "denied", EgressTraceDropped: f.EgressTraceDropped(), Attachments: make([]AttachmentSnapshot, 0, len(atts))}
+	s := FabricSnapshot{Provider: f.cfg.Provider, Subnet: Subnet, Gateway: GatewayIP, DNS: f.dns, MTU: f.cfg.MTU, LeasePrefix: f.cfg.LeasePrefix, Egress: "denied", EgressTraceDropped: f.EgressTraceDropped(), Attachments: make([]AttachmentSnapshot, 0, len(atts))}
 	if f.egress != nil {
 		s.Egress = f.egress.label
 	}
@@ -1204,6 +1229,14 @@ func (a *Attachment) permit(frame []byte) bool {
 			// for the port's own lease: chaddr is bound to the port MAC.
 			bootp := ip[ihl+8:]
 			return (src == a.ipKey || src == [4]byte{}) && len(bootp) >= 34 && bytes.Equal(bootp[28:34], a.mac)
+		}
+		if src == [4]byte{} && ip[9] == 2 && ip[16] == 224 && ip[17] == 0 && ip[18] == 0 {
+			// RFC 3376 §4.2.13: a host that has no address yet may send
+			// IGMP reports from 0.0.0.0 (Linux does while reconfiguring an
+			// interface). Link-local multicast never leaves the fabric:
+			// the router passes multicast to the services stack for DHCP
+			// only, so such a report impersonates no one.
+			return true
 		}
 		return src == a.ipKey
 	case 0x0806:

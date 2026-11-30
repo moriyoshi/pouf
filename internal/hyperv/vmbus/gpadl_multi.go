@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 package vmbus
 
 // The range buffer contains a byte-count/offset pair followed by PFNs for

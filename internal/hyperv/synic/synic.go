@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 // Package synic implements a bounded guest-memory delivery sink for the VMBus
 // adapter. A VM backend must intercept/configure the SynIC registers, provide
 // atomic guest-RAM access, inject interrupts, and call Adapter.Drain after EOM.

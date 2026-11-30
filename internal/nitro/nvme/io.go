@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 package nvme
 
 // I/O command fields follow NVMe 1.4b, sections 6.3, 6.12, 6.15 and 6.16:

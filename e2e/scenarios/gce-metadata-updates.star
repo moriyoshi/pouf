@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 # GCE metadata updates while the guest runs: a guest long poll
 # (wait_for_change with the last ETag) must observe a host-controlled update
 # of an instance attribute, a project attribute and the tags as one atomic

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 // Package vmcli holds the argument grammar and validation behind "pouf run"
 // and "pouf check", so that other programs (the e2e harness, the cluster
 // command) build qemu.RunOptions from the same flags, profiles and files.
@@ -127,6 +129,7 @@ type Flags struct {
 	SSH                        bool          `name:"ssh" help:"forward an automatically assigned loopback port to guest SSH"`
 	SSHPort                    int           `name:"ssh-port" help:"loopback port for guest SSH (nonzero enables forwarding; --ssh uses an automatic port)"`
 	UserData                   string        `name:"user-data" cfgpath:"path" help:"cloud-init user-data file"`
+	AzureUserData              string        `name:"azure-user-data" cfgpath:"path" help:"Azure IMDS user-data file (at most 64 KiB), served base64-encoded at compute/userData; separate from --user-data, which Azure delivers as OVF custom data"`
 	SSHKey                     string        `name:"ssh-key" cfgpath:"path" help:"SSH public key file for provider metadata"`
 	StartupScript              string        `name:"startup-script" cfgpath:"path" help:"GCE inline startup script file (at most 256 KiB)"`
 	GCEMetadata                string        `name:"gce-metadata" cfgpath:"path" help:"initial GCE metadata JSON file (attributes and tags)"`
@@ -306,6 +309,15 @@ func (v *Flags) Invocation(command string) (*Invocation, error) {
 		}
 	}
 	var azureConfig azure.Config
+	if v.AzureUserData != "" {
+		if cfg.Metadata != "azure" {
+			return nil, errors.New("--azure-user-data requires --metadata azure")
+		}
+		azureConfig.IMDSUserData, err = ReadSmallFile(v.AzureUserData, azure.MaxIMDSUserDataBytes)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if cfg.Metadata == "azure" {
 		azureConfig.UserData = metadataConfig.UserData
 		if metadataConfig.PublicKey != "" {

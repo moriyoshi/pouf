@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 package ena
 
 // Basic statistics wire layout: DPDK ENA definitions, BSD-3-Clause:

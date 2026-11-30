@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 package qemu
 
 import (
@@ -118,6 +120,57 @@ func TestFirmwareInputDigests(t *testing.T) {
 	r = &report.Report{}
 	if err := checkFirmwareUnchanged(r, nil, 0); err != nil || len(r.Checks) != 0 {
 		t.Fatalf("BIOS run: %v %+v", err, r.Checks)
+	}
+}
+
+// A user-supplied Nitro UEFI chainloader is staged into the guest's EFI system
+// partition, so it is a boot input like the firmware templates. It was
+// previously not digested, so a run that modified it passed
+// firmware-unchanged.
+func TestFirmwareInputDigestsCoverNitroChainloader(t *testing.T) {
+	dir := t.TempDir()
+	code := writeInput(t, dir, "code.fd", "code")
+	vars := writeInput(t, dir, "vars.fd", "vars")
+	chain := writeInput(t, dir, "nitro-uefi-chain.efi", "chainloader")
+	cfg := Config{FirmwareCode: code, FirmwareVars: vars, NitroUEFIChainloader: chain}
+
+	inputs, errs := digestFirmwareInputs(context.Background(), cfg)
+	if len(inputs) != 3 || len(errs) != 3 {
+		t.Fatalf("chainloader not digested: %+v", inputs)
+	}
+	if last := inputs[2]; last.Name != "nitro-uefi-chainloader" || last.Path != chain || last.SHA256 == "" || errs[2] != nil {
+		t.Fatalf("chainloader input: %+v %v", last, errs[2])
+	}
+
+	r := &report.Report{FirmwareInputs: append([]report.InputDigest(nil), inputs...)}
+	if err := checkFirmwareUnchanged(r, errs, 0); err != nil {
+		t.Fatal(err)
+	}
+	if check := firmwareCheck(t, r); check.Status != report.Passed {
+		t.Fatalf("unchanged chainloader: %+v", check)
+	}
+
+	if err := os.WriteFile(chain, []byte("modified"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r = &report.Report{FirmwareInputs: append([]report.InputDigest(nil), inputs...)}
+	if err := checkFirmwareUnchanged(r, errs, 0); err == nil || !strings.Contains(err.Error(), "nitro-uefi-chainloader") {
+		t.Fatalf("changed chainloader returned %v", err)
+	}
+	if check := firmwareCheck(t, r); check.Status != report.Failed || !strings.Contains(check.Detail, "nitro-uefi-chainloader") {
+		t.Fatalf("changed chainloader: %+v", check)
+	}
+
+	// A chainloader that disappears during the run is inconclusive.
+	if err := os.Remove(chain); err != nil {
+		t.Fatal(err)
+	}
+	r = &report.Report{FirmwareInputs: append([]report.InputDigest(nil), inputs...)}
+	if err := checkFirmwareUnchanged(r, errs, 0); err == nil || !strings.Contains(err.Error(), "nitro-uefi-chainloader") {
+		t.Fatalf("missing chainloader returned %v", err)
+	}
+	if check := firmwareCheck(t, r); check.Status != report.Inconclusive {
+		t.Fatalf("missing chainloader: %+v", check)
 	}
 }
 

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 // Package clikit configures github.com/alecthomas/kong so that command-line
 // parsing never terminates the process: help and version output are written
 // to the supplied writer and reported as a nil result, and parse failures are

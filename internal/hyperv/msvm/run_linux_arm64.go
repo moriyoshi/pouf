@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 //go:build linux && arm64
 
 // Package msvm provides an experimental Azure ARM64 boot check.

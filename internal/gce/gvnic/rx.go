@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 package gvnic
 
 // GQI receive descriptors are defined by DPDK's MIT-licensed gVNIC interface:

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 load(":qemu.bzl", "qemu_build", "qemu_plugin_build")
 
 package(default_visibility = ["//visibility:public"])

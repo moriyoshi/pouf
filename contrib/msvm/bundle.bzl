@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 """Compose the experimental Azure x64 runner's pinned artifacts."""
 
 def _msvm_x64_bundle_impl(ctx):

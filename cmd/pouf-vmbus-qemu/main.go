@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 //go:build linux && cgo
 
 // A c-archive consumed by the optional QEMU VMBus devices. This is not a CLI.

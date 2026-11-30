@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 package qemu
 
 import (
@@ -397,6 +399,7 @@ func digestFirmwareInputs(ctx context.Context, cfg Config) ([]report.InputDigest
 		{Name: "firmware-vars", Path: cfg.FirmwareVars},
 		{Name: "azure-arm64-tcg-efi-boot", Path: cfg.AzureARM64TCGEFIBoot},
 		{Name: "azure-arm64-tcg-plugin", Path: cfg.AzureARM64TCGPlugin},
+		{Name: "nitro-uefi-chainloader", Path: cfg.NitroUEFIChainloader},
 	} {
 		if input.Path == "" {
 			continue

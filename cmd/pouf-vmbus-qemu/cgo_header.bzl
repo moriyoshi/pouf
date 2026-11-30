@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 """Select this archive's generated C header from its transitive exports."""
 
 def _cgo_header_impl(ctx):

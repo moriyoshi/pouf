@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 """Stage the bounded TCG CPU bootstrap into pristine, pinned QEMU 8.2.2."""
 import argparse
 import hashlib

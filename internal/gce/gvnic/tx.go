@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 package gvnic
 
 // GQI descriptor reference: DPDK gVNIC base definitions, MIT:

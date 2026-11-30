@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 """Boot the x86 CPU probe with TCG; this does not test a Linux VMBus driver."""
 import argparse
 import hashlib

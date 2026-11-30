@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 package gvnic
 
 // Register interface reference: DPDK gVNIC base definitions, MIT:

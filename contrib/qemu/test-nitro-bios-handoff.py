@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 """Exercise a test-only Nitro-like BIOS handoff on a QEMU TCG guest."""
 import argparse
 import os

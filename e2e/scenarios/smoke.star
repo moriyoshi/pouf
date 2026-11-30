@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 # Smoke: boot one cloud-init guest on the default isolated network, check its
 # architecture and cloud-init status over the verified SSH session, then stop it.
 #

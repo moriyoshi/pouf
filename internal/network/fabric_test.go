@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 package network
 
 import (
@@ -629,6 +631,22 @@ func udpFrame(src, dst net.HardwareAddr, sip, dip string, sport, dport uint16, p
 	return ethernet2(dst, src, 0x0800, ip)
 }
 
+// igmpFrame is an IGMPv3 membership report (RFC 3376 §4.2) with no group
+// records, sent to the IPv4 multicast address dip.
+func igmpFrame(src net.HardwareAddr, sip, dip string) []byte {
+	report := []byte{0x22, 0, 0, 0, 0, 0, 0, 0}
+	ip := make([]byte, header.IPv4MinimumSize+len(report))
+	h := header.IPv4(ip)
+	h.Encode(&header.IPv4Fields{
+		TotalLength: uint16(len(ip)), TTL: 1, Protocol: 2,
+		SrcAddr: tcpip.AddrFrom4Slice(net.ParseIP(sip).To4()), DstAddr: tcpip.AddrFrom4Slice(net.ParseIP(dip).To4()),
+	})
+	h.SetChecksum(^h.CalculateChecksum())
+	copy(ip[header.IPv4MinimumSize:], report)
+	d := net.ParseIP(dip).To4()
+	return ethernet2(net.HardwareAddr{0x01, 0x00, 0x5e, d[1] & 0x7f, d[2], d[3]}, src, 0x0800, ip)
+}
+
 func TestFabricPortSecurity(t *testing.T) {
 	f := newTestFabric(t, FabricConfig{})
 	a := attachTestPort(t, f, AttachConfig{Name: "a"}, false)
@@ -645,11 +663,20 @@ func TestFabricPortSecurity(t *testing.T) {
 		udpFrame(a.mac(), bcast, "0.0.0.0", "10.0.2.255", 1000, 2000, []byte("x")),
 		// Own MAC but another guest's hardware address as ARP sender.
 		arpFrame(a.mac(), b.mac(), a.att.IP(), GatewayIP),
+		// 0.0.0.0 IGMP is allowed only to link-local multicast, and IGMP
+		// from a foreign address is spoofed like any other datagram.
+		igmpFrame(a.mac(), "0.0.0.0", "239.1.2.3"),
+		igmpFrame(a.mac(), "10.0.2.99", "224.0.0.22"),
 	}
 	for _, fr := range spoofs {
 		if err := a.send(fr); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// A host without an address yet sends IGMPv3 reports from 0.0.0.0
+	// (RFC 3376 §4.2.13); they are not spoofing and are not forwarded.
+	if err := a.send(igmpFrame(a.mac(), "0.0.0.0", "224.0.0.22")); err != nil {
+		t.Fatal(err)
 	}
 	// A DHCP discover from 0.0.0.0 is allowed. The port reader is sequential,
 	// so once its reply arrives every earlier frame has been judged.

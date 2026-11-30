@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 # Two guests on one in-process EC2 overlay with egress. Each must fetch from
 # the internet, still reach its peer by name, and see denied destinations
 # refused; the overlay's shared trace must attribute every flow to its

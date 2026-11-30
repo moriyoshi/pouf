@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 """Probe experimental gVNIC PCI, admin, packet and MSI-X paths via qtest."""
 import socket
 import json

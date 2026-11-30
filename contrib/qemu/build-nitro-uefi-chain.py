@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 """Build the experimental x86-64 Nitro UEFI chainloader with GNU binutils."""
 import argparse
 from pathlib import Path

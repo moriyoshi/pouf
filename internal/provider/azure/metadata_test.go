@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 package azure
 
 import (
@@ -93,8 +95,10 @@ func TestIMDSContractAndPrivacy(t *testing.T) {
 		{"negative-index", "GET", "/metadata/instance/compute/publicKeys/-1?api-version=2021-08-01", headers, 404, ""},
 		{"no-credentials", "GET", "/metadata/identity/oauth2/token?api-version=2021-08-01", headers, 404, ""},
 		{"no-attestation", "GET", "/metadata/attested/document?api-version=2021-08-01", headers, 404, ""},
-		{"no-imds-custom-data", "GET", "/metadata/instance/compute/userData?api-version=2021-08-01", headers, 404, ""},
-		{"no-2025-imds-user-data", "GET", "/metadata/instance/compute/userData?api-version=2025-04-07", headers, 404, ""},
+		{"no-custom-data-as-user-data", "GET", "/metadata/instance/compute/userData?api-version=2021-08-01&format=text", headers, 200, ""},
+		{"no-custom-data-property", "GET", "/metadata/instance/compute/customData?api-version=2021-08-01&format=text", headers, 404, ""},
+		{"leaf-json", "GET", "/metadata/instance/compute/vmId?api-version=2021-08-01", headers, 400, ""},
+		{"leaf-explicit-json", "GET", "/metadata/instance/compute/vmId?api-version=2021-08-01&format=json", headers, 400, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -120,14 +124,104 @@ func TestIMDSContractAndPrivacy(t *testing.T) {
 	if err := json.Unmarshal(raw, &decoded); err != nil {
 		t.Fatal(err)
 	}
-	keys := decoded["compute"].(map[string]any)["publicKeys"].([]any)
-	if len(keys) != 1 || bytes.Contains(raw, []byte("private-custom-data")) {
+	compute := decoded["compute"].(map[string]any)
+	keys := compute["publicKeys"].([]any)
+	if len(keys) != 1 || bytes.Contains(raw, []byte("private-custom-data")) || bytes.Contains(raw, []byte(base64.StdEncoding.EncodeToString([]byte("private-custom-data")))) {
 		t.Fatal("unexpected key deduplication or custom data disclosure")
+	}
+	if got, ok := compute["userData"]; !ok || got != "" {
+		t.Fatalf("custom data must not become IMDS user data: %v", got)
+	}
+	if text := request(s, "GET", "/metadata/instance/compute/userData?api-version=2021-08-01&format=text", "", headers); text.Code != 200 || text.Body.Len() != 0 {
+		t.Fatalf("absent user data: %d %q", text.Code, text.Body.String())
 	}
 	for _, secret := range []string{key, "private-custom-data", "api-version", "Metadata"} {
 		if strings.Contains(trace.String(), secret) {
 			t.Fatalf("trace exposed %s", secret)
 		}
+	}
+}
+
+func TestIMDSUserData(t *testing.T) {
+	var trace bytes.Buffer
+	const text = "#!/bin/sh\necho pouf-imds-user-data \xe2\x9c\x93\n"
+	c := Config{VMID: testID, UserData: []byte("custom"), IMDSUserData: []byte(text)}
+	s, err := New(c, &trace, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The service owns the input even if the caller reuses the buffer.
+	c.IMDSUserData[0] = 'X'
+	want := base64.StdEncoding.EncodeToString([]byte(text))
+	headers := map[string]string{"Metadata": "true"}
+	const leaf = "/metadata/instance/compute/userData?api-version="
+	for _, version := range []string{"2021-01-01", "2021-02-01", "2021-08-01", "2025-04-07"} {
+		out := request(s, "GET", leaf+version+"&format=text", "", headers)
+		if out.Code != 200 || out.Body.String() != want || out.Header().Get("Content-Type") != "text/plain" {
+			t.Fatalf("%s: %d %q %q", version, out.Code, out.Body.String(), out.Header().Get("Content-Type"))
+		}
+		decoded, err := base64.StdEncoding.DecodeString(out.Body.String())
+		if err != nil || string(decoded) != text {
+			t.Fatalf("%s: decoded %q %v", version, decoded, err)
+		}
+		var doc struct {
+			Compute map[string]any `json:"compute"`
+		}
+		root := request(s, "GET", "/metadata/instance?api-version="+version, "", headers)
+		if root.Code != 200 || json.Unmarshal(root.Body.Bytes(), &doc) != nil || doc.Compute["userData"] != want {
+			t.Fatalf("%s: instance document %d %s", version, root.Code, root.Body.String())
+		}
+		compute := request(s, "GET", "/metadata/instance/compute?api-version="+version, "", headers)
+		if compute.Code != 200 || !strings.Contains(compute.Body.String(), `"userData":"`+want+`"`) {
+			t.Fatalf("%s: compute %d %s", version, compute.Code, compute.Body.String())
+		}
+	}
+	// The property was introduced in 2021-01-01.
+	for _, version := range []string{"2018-02-01", "2019-06-01", "2020-09-01"} {
+		if out := request(s, "GET", leaf+version+"&format=text", "", headers); out.Code != 404 {
+			t.Fatalf("%s served userData: %d %q", version, out.Code, out.Body.String())
+		}
+		if out := request(s, "GET", "/metadata/instance/compute?api-version="+version, "", headers); out.Code != 200 || strings.Contains(out.Body.String(), "userData") || strings.Contains(out.Body.String(), want) {
+			t.Fatalf("%s instance document has userData: %s", version, out.Body.String())
+		}
+	}
+	for _, tc := range []struct {
+		name, target string
+		headers      map[string]string
+		code         int
+	}{
+		{"default-json-leaf", leaf + "2021-08-01", headers, 400},
+		{"explicit-json-leaf", leaf + "2021-08-01&format=json", headers, 400},
+		{"missing-header", leaf + "2021-08-01&format=text", nil, 400},
+		{"false-header", leaf + "2021-08-01&format=text", map[string]string{"Metadata": "false"}, 400},
+		{"forwarded", leaf + "2021-08-01&format=text", map[string]string{"Metadata": "true", "X-Forwarded-For": "10.0.2.15"}, 400},
+		{"missing-api", "/metadata/instance/compute/userData?format=text", headers, 400},
+		{"unknown-api", leaf + "2020-12-01&format=text", headers, 400},
+		{"below-leaf", "/metadata/instance/compute/userData/0?api-version=2021-08-01&format=text", headers, 404},
+	} {
+		out := request(s, "GET", tc.target, "", tc.headers)
+		if out.Code != tc.code || strings.Contains(out.Body.String(), want) {
+			t.Fatalf("%s: %d %q", tc.name, out.Code, out.Body.String())
+		}
+	}
+	if out := request(s, "POST", leaf+"2021-08-01&format=text", "", headers); out.Code != 405 {
+		t.Fatalf("POST userData: %d", out.Code)
+	}
+	if strings.Contains(trace.String(), want) || strings.Contains(trace.String(), "pouf-imds-user-data") {
+		t.Fatal("trace exposed user data")
+	}
+	// Custom data stays on the OVF media only.
+	if strings.Contains(string(s.OVF()), want) || !strings.Contains(string(s.OVF()), base64.StdEncoding.EncodeToString([]byte("custom"))) {
+		t.Fatal("custom data and IMDS user data were mixed")
+	}
+}
+
+func TestIMDSUserDataLimit(t *testing.T) {
+	if _, err := New(Config{VMID: testID, IMDSUserData: make([]byte, MaxIMDSUserDataBytes)}, nil, nil); err != nil {
+		t.Fatalf("64 KiB rejected: %v", err)
+	}
+	if _, err := New(Config{VMID: testID, IMDSUserData: make([]byte, MaxIMDSUserDataBytes+1)}, nil, nil); err == nil || !strings.Contains(err.Error(), "user data") {
+		t.Fatalf("oversized user data: %v", err)
 	}
 }
 

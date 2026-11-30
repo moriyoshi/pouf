@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 // Package nvme contains independently implemented NVMe controller components.
 // It does not yet implement a PCI endpoint or an EBS disk.
 package nvme

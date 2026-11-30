@@ -96,7 +96,7 @@ overlay(name, provider, egress="denied", egress_allow=[], egress_dns=[], mtu=0)
 
 Creates an in-process overlay network (`network.NewFabric`), the same fabric `pouf cluster` uses. `name` is a lowercase DNS label; `provider` is `ec2`, `gce`, `azure` or `none` and selects the metadata services; every VM on the overlay must use the same metadata provider. `egress = "public"` relays guest TCP and UDP to real networks under the egress policy (`egress_allow` adds private IPv4 CIDRs, `egress_dns` sets upstream resolvers) and requires `--allow-internet`. `mtu` of 0 selects the default.
 
-Value attributes and methods: `.name`, `.provider`, `.egress`, `.dir`, `.trace()` (the `egress.jsonl` records written so far, as a list of dicts with `time`, `instance`, `proto`, `dst`, `verdict`, `reason`, `bytes_to_host`, `bytes_to_guest` and `duration_ms`; empty when egress is denied) and `.snapshot()` (the fabric snapshot as a dict: `provider`, `subnet`, `gateway`, `dns`, `mtu`, `egress`, `attachments`).
+Value attributes and methods: `.name`, `.provider`, `.egress`, `.dir`, `.trace()` (the `egress.jsonl` records written so far, as a list of dicts with `time`, `instance`, `proto`, `dst`, `verdict`, `reason`, `bytes_to_host`, `bytes_to_guest` and `duration_ms`; empty when egress is denied) and `.snapshot()` (the fabric snapshot as a dict: `provider`, `subnet`, `lease_prefix`, `gateway`, `dns`, `mtu`, `egress`, `attachments`).
 
 ### vm
 

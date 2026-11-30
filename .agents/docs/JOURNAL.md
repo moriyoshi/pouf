@@ -1263,3 +1263,64 @@ The Go tests ran with `-race`; the scenarios run the harness without the race de
 The Bazel `//internal/qemu:qemu_test` target lists only 11 of the package's 54 test files and none of the integration tests, so deleting them did not change it.
 
 Not ported: see TODO `e2e-port-remaining`. Most remaining tests need custom QEMU builds, plugins or images that are absent here, or unexported runner hooks. The CirrOS network test needs a host listener and a host `ssh` client against a guest without verification.
+
+## 2026-11-30 — tackle-todos: digests, IMDS user data, GCE /32 leases
+
+Four work units were dispatched in parallel. No source `TODO`/`FIXME` comments existed. The guest checks and Bazel were run by the lead, one at a time.
+
+- **`firmware-digest-chainloader` (closed):**
+  - `digestFirmwareInputs` (internal/qemu/run.go) now includes a user-supplied `--nitro-uefi-chainloader` as `nitro-uefi-chainloader`.
+  - `TestFirmwareInputDigestsCoverNitroChainloader` covers the recorded, changed and deleted cases. It fails without the line.
+- **`msvmx64-bundle-qemu-digest` (narrowed):** `pouf msvm-x64` now:
+  - opens and digests the QEMU executable, checks it against the bundle manifest, and on Linux starts QEMU from `/proc/self/fd/3`, so a path swap after the digest cannot change what runs. An in-place write between the digest and exec is not prevented;
+  - digests the `-L` data directory as a canonical manifest (`pouf-qemu-data-manifest-v1`; bounded to 16384 entries and 2 GiB);
+  - re-checks both after the run (`qemu_unchanged`);
+  - copies the plugin into a sealed memfd loaded as `/proc/self/fd/4`, and falls back to the run directory, rejecting a `noexec` one.
+
+  New report fields: `qemu_sha256`, `qemu_executed_from`, `qemu_data_sha256`, `qemu_data_entries`, `qemu_unchanged`, `plugin_copy`. The firmware-gated fake-QEMU fixtures in `run_integration_test.go` and `efi_arch_test.go` now create a fake plugin and data directory; they had failed since the plugin copy was added. They still skip here, so the updated fixtures have not run.
+
+  Mechanism check: with system `qemu-system-aarch64` 8.2.2, a probe started QEMU from an inherited descriptor and loaded a TCG plugin from a sealed memfd at `/proc/self/fd/4`. Loading failed with the same `undefined symbol: qemu_plugin_read_memory_hwaddr` error as the path-loaded control, because the plugin targets a newer API. A missing descriptor fails at open instead. So exec through the descriptor and `dlopen` of the memfd work. Plugin initialization and a real x86 bundle run remain unverified; the `qemu_nitro_tcg` build has no plugin interface.
+- **`azure-imds-schema` (narrowed): IMDS user data.**
+  - `--azure-user-data FILE` (at most 64 KiB, Azure only) is served base64-encoded at `compute/userData` (api-version 2021-01-01 or newer, `format=text`) and as `compute.userData` in the instance JSON.
+  - Without the flag the property is `""`, following Microsoft's "missing values are empty strings" rule.
+  - `--user-data` stays OVF custom data only.
+  - Leaf queries now require `format=text` (400 otherwise), as Microsoft's IMDS documentation states. This applies to every leaf.
+  - Guest check: `azure-provisioning.star` on Debian 12 ARM64 TCG passed, and the guest decoded the IMDS user data (`workload-3`). Its `metadata.jsonl` shows cloud-init requested only `/metadata/instance`, so the stricter leaf rule did not affect it.
+- **`overlay-gce-slash32` (closed):**
+  - `FabricConfig.LeasePrefix` (0 = provider default) gives `gce` overlays a `/32` lease.
+  - Option 121 lists `10.0.2.2/32 via 0.0.0.0` first, then the default and the metadata host route.
+  - The one-guest network forces `/24`, so its DHCP bytes are unchanged; unit tests compare the raw options.
+  - `lease_prefix` was added to overlay snapshots and overlay-mode reports.
+  - New scenario `e2e/scenarios/overlay-gce.star`.
+
+  The first ARM64 run failed only on `spoofed_frames_dropped == 1` on each guest. Replaying the port-security check over `network.pcap` showed the dropped frame: an IGMPv3 report from `0.0.0.0` to `224.0.0.22`, sent while the guest briefly had no address during interface reconfiguration. RFC 3376 §4.2.13 permits this source. Port security now accepts `0.0.0.0` IGMP to `224.0.0.0/24`; such frames are still not forwarded. `TestFabricPortSecurity` covers it (accepted to `224.0.0.22`, spoofed to `239.1.2.3` or from a foreign source) and fails without the fix.
+
+  After the fix, `overlay-gce.star` passed on Debian 12 ARM64 and x86-64 TCG: `/32` addresses, default route via the gateway, GCE metadata, peer DNS, SSH banner, ping, gateway-only neighbor entries. The capture showed one `0.0.0.0` IGMP report per guest, not counted as spoofed. `overlay-two-guests.star` (EC2) still passes.
+
+Gate: `gofmt`, `go vet ./...` and `go test ./...` are clean. Bazel `//internal/{vmcli,provider/azure,msvmx64,network,e2e}/...`, `//cmd/pouf:all`, `//cmd/pouf-e2e:all` and `//internal/qemu:qemu_test` pass. `internal/network` has no Bazel test target.
+
+## 2026-11-30 — License: MIT OR Apache-2.0
+
+The project is now dual-licensed `MIT OR Apache-2.0`.
+- **License files.** `LICENSE-APACHE` is the canonical apache.org text, SHA-256 `c71d239d…0ab4`, identical to the copies in the OpenTelemetry modules. `LICENSE-MIT` matches kong's MIT body word for word.
+- **SPDX headers.** 631 untagged source files got `SPDX-License-Identifier: MIT OR Apache-2.0`: Go, Python, Starlark, Bazel, `.bzl`, shell and the C bridge files. `testdata/` was excluded.
+- **Existing tags kept.**
+  - GPL-2.0-or-later: the QEMU device models `pouf-heartbeat.c`, `pouf-storvsp.c` and `tcg/pouf-hyperv.{c,h}`, plus `tcg/pouf-synic-test.c`.
+  - BSD-3-Clause: `pouf-ena.c` and `pouf-gve.c`.
+  - MIT: the `.S` probes.
+  - BSD-2-Clause-Patent: the MSVM firmware notice. README assigns that license to `contrib/msvm/*.patch`, which change that firmware.
+
+Why MIT is one of the options: the Go C archives linked into QEMU (`cmd/pouf-vmbus-qemu` and `cmd/pouf-ena-qemu`) depend only on pouf packages, the standard library and `golang.org/x`, according to `go list -deps`. QEMU builds are GPL-2.0 as a whole, which Apache-2.0 alone would conflict with; MIT keeps that code GPL-2.0-compatible. gVisor is Apache-2.0, but it is not linked into QEMU.
+
+Changing `pouf_vmbus.h` and `pouf_ena.h` invalidates the Bazel QEMU builds that compile against them. The next `//:qemu_*` build rebuilds them.
+
+Checks:
+- `gofmt`, `go vet ./...` and `go test ./...` are clean.
+- `py_compile` passes on all Python files, and `contrib/qemu/build_test.py` passes (14 tests).
+- `pouf-e2e --check` passes on every scenario.
+- `bazel build --nobuild //...` analyzes every target.
+- The Bazel `msvm`, e2e, CLI, msvmx64, vmcli and azure tests pass.
+
+QEMU targets were not rebuilt.
+
+README has a License section. AGENTS.md has a Licensing rule: SPDX headers on new files, and only GPL-2.0-compatible dependencies in the QEMU-linked archives.

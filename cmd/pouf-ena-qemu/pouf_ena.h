@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+
 #ifndef POUF_ENA_H
 #define POUF_ENA_H
 #include <stddef.h>

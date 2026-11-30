@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 """Extract and verify one pinned MSVM firmware file from its release archive."""
 
 import hashlib

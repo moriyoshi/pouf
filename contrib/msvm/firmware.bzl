@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 """Extract a verified MSVM firmware release and its redistribution notice."""
 
 def _firmware_impl(ctx):

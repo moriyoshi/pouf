@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 package nvme
 
 // Command and completion layouts follow the NVMe 1.4b specification:

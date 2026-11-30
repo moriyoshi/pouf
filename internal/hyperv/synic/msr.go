@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 package synic
 
 // The register numbers and field meanings follow Microsoft's Hyper-V TLFS:

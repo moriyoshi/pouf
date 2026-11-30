@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 """Test BIOS timer delivery with the experimental Nitro handoff and LINT0 control."""
 import argparse
 import importlib.util

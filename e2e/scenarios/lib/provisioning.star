@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 # The provisioning pair shared by ec2-, gce- and azure-provisioning.star: one
 # run whose workload passes and one whose workload exits 7. Both deliver user
 # data, a caller-supplied SSH key and a serial marker; the failing one must

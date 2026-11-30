@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 package gvnic
 
 // Interface reference: DPDK gVNIC admin queue definitions, MIT:

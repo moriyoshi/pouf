@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 // Package cliconfig implements configuration files and user profiles for the
 // pouf command line; see docs/CONFIG.md.
 //

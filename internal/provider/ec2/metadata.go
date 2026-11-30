@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 // Package ec2 implements a bounded, synthetic EC2 IMDS fixture.
 // It does not mint AWS credentials or authentic provider identity signatures.
 package ec2

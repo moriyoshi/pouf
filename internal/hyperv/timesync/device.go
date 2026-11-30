@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 // Package timesync implements a Hyper-V time-synchronization integration service.
 package timesync
 

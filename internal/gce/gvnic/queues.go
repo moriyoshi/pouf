@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 package gvnic
 
 // Admin and queue resource formats: DPDK gVNIC base, MIT:

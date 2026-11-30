@@ -198,11 +198,25 @@ pouf msvm-x64 --image /path/to/disk.raw \
 
 The bundle includes the firmware notice and QEMU data. Its manifest detects
 accidental replacement of QEMU, the plugin or firmware; it does not
-authenticate an untrusted bundle. The runner compares the firmware bytes it
-loads with the manifest, copies the plugin into the private run directory and
-checks that copy before QEMU loads it, and records `plugin_sha256` in the JSON
-result. The copy lives under the temporary directory, so a `noexec` `TMPDIR`
-prevents QEMU from loading the plugin. The QEMU executable is built for the local
+authenticate an untrusted bundle. The runner:
+- compares the firmware bytes it loads with the manifest (`firmware_sha256`);
+- copies the plugin, checks that copy against the manifest and records
+  `plugin_sha256`. On Linux the copy is a sealed in-memory file that QEMU loads
+  through an inherited descriptor (`plugin_copy: sealed-memfd`), so `TMPDIR`
+  mount options do not matter. Otherwise it is a private run-directory copy,
+  and a `noexec` directory is rejected before QEMU starts;
+- digests the QEMU executable it opens, checks it against the manifest and, on
+  Linux, starts QEMU from that descriptor (`qemu_sha256`, `qemu_executed_from`);
+- records a canonical manifest digest of the `-L` data directory
+  (`qemu_data_sha256`, `qemu_data_entries`: directories, regular files and
+  symbolic-link targets, without following links);
+- after QEMU exits, re-checks the executable and the data directory, and fails
+  the run if either changed (`qemu_unchanged`).
+
+QEMU still opens data files by path, so only changes that persist are
+detected, and the manifest does not record a data-directory digest yet.
+
+The QEMU executable is built for the local
 host and can depend on system or SDK libraries. Build prerequisites and
 nonstandard SDK paths are described in [contrib/qemu/README.md](contrib/qemu/README.md).
 The existing `--firmware`, `--qemu`, `--qemu-data` and `--plugin` options remain
@@ -1831,7 +1845,12 @@ Microsoft SMBIOS identity, a per-run VM UUID and the Azure chassis detection
 tag. It attaches a read-only ISO with `ovf-env.xml` through a virtio SCSI CD-ROM.
 The OVF has Azure's provisioning namespaces, hostname, admin username, disabled
 password authentication, and base64 custom data. `--user-data` is limited to
-64 KiB before encoding; it is delivered through the OVF. SSH public keys,
+64 KiB before encoding; it is delivered through the OVF and never served by
+IMDS. `--azure-user-data FILE` (Azure metadata only, at most 64 KiB) sets
+Azure's separate IMDS user data: `compute.userData` in the instance JSON and
+`GET /metadata/instance/compute/userData?api-version=2021-01-01` or newer with
+`format=text`, both base64-encoded. Without it the property is an empty string.
+IMDS leaf queries require `format=text`, as on Azure. SSH public keys,
 including the ephemeral verification key, are delivered through IMDS.
 Cloud-init may create the `--ssh-user` account from the OVF; the guest must
 provide Python 3, SSH, and root or passwordless sudo access for verification.
@@ -2133,7 +2152,8 @@ Starting network services does not establish guest connectivity;
 assertions and request evidence must be interpreted separately.
 
 The QEMU runner digests `--firmware-code`, `--firmware-vars`, a user-supplied
-Azure ARM64 TCG EFI boot volume and the TCG plugin before and after the run; the
+Azure ARM64 TCG EFI boot volume, the TCG plugin and a `--nitro-uefi-chainloader`
+before and after the run; the
 required `firmware-unchanged` check fails if any of them changed and is
 inconclusive if a digest could not be computed. A QEMU monitor that keeps
 missing its reply deadline adds an inconclusive `qemu-monitor` check; a single
@@ -2248,9 +2268,10 @@ sections below describe what each one establishes:
 | --- | --- |
 | `smoke.star` | One guest is provisioned, reports the expected architecture, and cloud-init is done. |
 | `overlay-two-guests.star` | Two guests on one EC2 overlay each read their own IMDSv2 instance ID (matching cloud-init's cache, distinct between them), then resolve, connect to (TCP port 22) and ping the peer by name. |
+| `overlay-gce.star` | Two guests on one GCE overlay get `/32` leases with the default route via the gateway. Each reads its own GCE metadata (`instance/id` matching cloud-init's cache, hostname, interface IP), then resolves, connects to (TCP port 22) and pings the peer by name through the gateway MAC. |
 | `egress.star` | With `--egress public`:<ul><li>`deb.debian.org` resolves through DNS forwarding, and an HTTP fetch returns 200;</li><li>link-local `169.254.170.2`, the Azure WireServer, a private address and one of the host's addresses are each refused within 5 s;</li><li>`ping` to an outside address fails;</li><li>`egress.jsonl` records the fetch and each denial's reason.</li></ul> |
 | `overlay-egress.star` | Two guests on an egress-enabled overlay each fetch, reach the peer and see denials refused. The shared trace attributes every flow to its instance. |
-| `ec2-provisioning.star`, `gce-provisioning.star`, `azure-provisioning.star` | Per provider, user data, a caller-supplied SSH key and a serial marker are delivered and verified. A second guest whose workload exits 7 must produce a failed report while every provisioning check passes. EC2 takes `POUF_TEST_NVME=1` (NVMe root) or `POUF_TEST_ENA=1` with `POUF_ENA_QEMU` (amd64, ENA). Azure needs `xorriso`. |
+| `ec2-provisioning.star`, `gce-provisioning.star`, `azure-provisioning.star` | Per provider, user data, a caller-supplied SSH key and a serial marker are delivered and verified. A second guest whose workload exits 7 must produce a failed report while every provisioning check passes. EC2 takes `POUF_TEST_NVME=1` (NVMe root) or `POUF_TEST_ENA=1` with `POUF_ENA_QEMU` (amd64, ENA). Azure also checks `--azure-user-data` from inside the guest through IMDS, and needs `xorriso`. |
 | `ec2-reboot.star` | A graceful reboot gives a new boot ID with the same SSH host key and instance; files persist, once-per-instance user data does not rerun, and the held session is on the second boot. |
 | `ec2-reprovisioning.star` | A captured disk boots as a new instance with new user data. With `manual_cache_clean` it must fail with the `cached-instance-state` diagnosis. |
 | `gce-metadata-updates.star` | A guest long poll observes a host update of attributes and tags, sent once the poll is pending; the audit log holds no attribute data. |
@@ -2513,3 +2534,35 @@ The output must not exist. Native validation does not invoke either preparation
 helper. Unit probes also cover absent/active/incompletely observed cloud-init
 units, unmanaged or malformed keys, stale IDs, different processes and journal
 invocations, and input-data privacy.
+
+## License
+
+pouf is dual-licensed under the [MIT License](LICENSE-MIT) or the
+[Apache License 2.0](LICENSE-APACHE), at your option
+(`SPDX-License-Identifier: MIT OR Apache-2.0`). Unless you explicitly state
+otherwise, any contribution you intentionally submit for inclusion in pouf is
+dual-licensed in the same way, without any additional terms or conditions.
+
+Some files carry a different license in their SPDX header:
+
+| Files | License |
+| --- | --- |
+| `contrib/qemu/pouf-heartbeat.c`, `pouf-storvsp.c`, `tcg/pouf-hyperv.c`, `tcg/pouf-hyperv.h`, `tcg/pouf-synic-test.c` (QEMU device models built into QEMU) | GPL-2.0-or-later |
+| `contrib/qemu/pouf-ena.c`, `pouf-gve.c` | BSD-3-Clause |
+| `contrib/qemu/*.S`, `contrib/qemu/tcg/probe.S` | MIT |
+| `contrib/msvm/*.patch` (changes to Microsoft's MSVM firmware) | BSD-2-Clause-Patent, the license of that firmware ([LICENSE.msvm](contrib/msvm/LICENSE.msvm)) |
+
+Files without an SPDX header, including the fixtures under `testdata/`, are
+covered by the dual license.
+
+The QEMU builds produced by Bazel (`//:qemu_*`, and the `pouf msvm-x64`
+bundle) contain QEMU, so each is distributed under QEMU's GPL-2.0 as a whole.
+Anyone who distributes those binaries must make the corresponding source
+available: the pinned QEMU source, the files in `contrib/qemu/` and the Go
+C-archive sources. The Go code linked into QEMU (`cmd/pouf-vmbus-qemu`,
+`cmd/pouf-ena-qemu`) uses only pouf's own packages, the Go standard library
+and `golang.org/x` (BSD-3-Clause). Under the MIT option it is
+GPL-2.0-compatible. The `pouf` CLI itself does not link QEMU. Its third-party
+dependencies are permissively licensed: gVisor (Apache-2.0), go.starlark.net
+(BSD-3-Clause), kong (MIT), BurntSushi/toml (MIT), go.yaml.in/yaml (MIT and
+Apache-2.0), insomniacslk/dhcp (BSD-3-Clause) and golang.org/x (BSD-3-Clause).

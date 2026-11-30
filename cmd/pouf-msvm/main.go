@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 // pouf-msvm is a standalone entry point for the experimental Azure ARM64 check.
 package main
 

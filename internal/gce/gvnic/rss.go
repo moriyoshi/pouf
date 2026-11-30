@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 package gvnic
 
 // RSS control: DPDK gVNIC admin interface (MIT) and RSS type definitions

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 // Package lapic defines an opt-in xAPIC compatibility policy for reproducing
 // one observed EC2 m6a BSP firmware state. It is not a complete local APIC.
 package lapic

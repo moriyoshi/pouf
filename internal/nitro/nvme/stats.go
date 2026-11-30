@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 package nvme
 
 // EBS performance counters are described in AWS documentation. The vendor

@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+
 #include "pouf_ena.h"
 #include <stdlib.h>
 

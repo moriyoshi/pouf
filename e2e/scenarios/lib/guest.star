@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 # Shared helpers for guest scenarios: load("lib/guest.star", "guest_args", ...).
 #
 # guest_args() builds the pouf check arguments common to the TCG cloud-init

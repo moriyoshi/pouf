@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 // Package verify checks guest-reported provisioning evidence over an
 // authenticated connection on the private VM network.
 package verify

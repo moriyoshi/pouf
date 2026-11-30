@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 """Run two-vCPU BIOS probes for INIT/SIPI and fixed interrupt delivery."""
 import argparse
 import json

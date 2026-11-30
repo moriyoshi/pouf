@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 """Build an isolated stock QEMU with the public TCG plugin interface."""
 
 import argparse

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 // Package network provides a private, IPv4-only network for one or more VMs.
 // It never installs host routes, opens TAP devices, or forwards guest-initiated
 // connections to host sockets. Only an explicitly requested loopback SSH listener is exposed.
@@ -86,10 +88,13 @@ type Snapshot struct {
 	MetadataURL        string `json:"metadata_url,omitempty"`
 	SSHAddress         string `json:"ssh_address,omitempty"`
 	Egress             string `json:"egress"`
-	// Overlay and InstanceName identify an overlay attachment; they are empty
-	// for the one-guest private network.
+	// Overlay and InstanceName identify an overlay attachment, and
+	// LeasePrefix is its DHCP lease prefix length (24, or 32 on a GCE
+	// overlay). They are empty for the one-guest private network, which
+	// always leases a /24 of Subnet.
 	Overlay             string `json:"overlay,omitempty"`
 	InstanceName        string `json:"instance_name,omitempty"`
+	LeasePrefix         int    `json:"lease_prefix,omitempty"`
 	FramesReceived      uint64 `json:"frames_received"`
 	FramesSent          uint64 `json:"frames_sent"`
 	JumboFramesReceived uint64 `json:"jumbo_frames_received,omitempty"`

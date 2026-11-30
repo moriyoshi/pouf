@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 // Package overlay implements the `pouf network` daemon and the client that
 // lets a run join it. See docs/OVERLAY.md "Overlay daemon".
 //

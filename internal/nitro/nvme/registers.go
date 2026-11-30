@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 package nvme
 
 // Register layout follows NVMe 1.4b, sections 3.1 and 4.1:

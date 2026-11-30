@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 // Package image inspects local disks and creates disposable QEMU overlays.
 package image
 

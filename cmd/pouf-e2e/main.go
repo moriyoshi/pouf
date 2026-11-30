@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 // pouf-e2e runs Starlark end-to-end scenarios that boot guests under QEMU on
 // private pouf networks. See docs/E2E.md.
 package main

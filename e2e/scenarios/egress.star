@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 # One guest with --egress public. From inside the guest: forwarded DNS and an
 # HTTP fetch from deb.debian.org work, denied destinations are refused
 # promptly, and ICMP is not relayed. The egress trace must record the fetch

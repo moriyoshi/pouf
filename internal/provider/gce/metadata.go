@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 // Package gce implements a bounded, mutable GCE metadata fixture for cloud-init.
 // OAuth tokens, identity JWTs, OS Login, guest-attribute writes, and metadata
 // mutation from the guest are deliberately outside the supported scope.

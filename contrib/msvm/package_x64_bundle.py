@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 """Package the experimental Azure x64 TCG runner's built artifacts."""
 import hashlib
 import json

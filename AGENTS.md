@@ -23,6 +23,11 @@
 * Before claiming that something works, read [QUALITY_GATE.md](./.agents/docs/QUALITY_GATE.md) §1. State exactly what was exercised (provider, guest, architecture, accelerator, devices, assertions) and what remains unknown. A serial login is not proof of provisioning or hardware compatibility.
 * Prefer small, explicit milestones. Surface blockers and test scope early instead of extending an open-ended investigation.
 
+## Licensing
+
+* pouf is `MIT OR Apache-2.0` (README "License"). New source files start with `SPDX-License-Identifier: MIT OR Apache-2.0` in the file's comment syntax, for example `// SPDX-License-Identifier: MIT OR Apache-2.0` and a blank line before a Go package clause. Keep the different SPDX tags of the existing files: QEMU device models are GPL-2.0-or-later, `pouf-ena.c` and `pouf-gve.c` are BSD-3-Clause, and the Nitro probes are MIT.
+* ❌ Do not add a dependency to the Go C archives linked into QEMU (`cmd/pouf-vmbus-qemu`, `cmd/pouf-ena-qemu`) unless it is GPL-2.0-compatible: MIT, BSD or similar, not Apache-2.0-only.
+
 ## File Management
 
 * When you'd make summary documents for your work, be sure to write them under `./.agents/docs`, not under `/tmp`.

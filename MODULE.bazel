@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 module(name = "pouf", version = "0.1.0")
 
 bazel_dep(name = "rules_go", version = "0.64.2")

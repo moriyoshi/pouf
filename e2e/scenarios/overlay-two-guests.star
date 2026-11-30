@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 # Two guests on one in-process EC2 overlay. Each must read its own metadata
 # (not its peer's), resolve its peer by name, reach the peer's SSH port and
 # ping it. Ported from TestOverlayTwoGuestsIntegration; the guests stay up

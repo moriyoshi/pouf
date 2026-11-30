@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 """Measure the x86 BSP LAPIC SVR at UEFI entry and ExitBootServices."""
 import argparse
 import json

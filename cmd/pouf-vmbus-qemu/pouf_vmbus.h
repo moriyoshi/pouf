@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+
 #ifndef POUF_VMBUS_H
 #define POUF_VMBUS_H
 #include <stddef.h>

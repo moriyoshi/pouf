@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 package msvmx64
 
 import (
@@ -951,8 +953,8 @@ func TestRunnerRejectsPluginFailureAfterSerial(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	var serial bytes.Buffer
-	result, err := Run(ctx, Config{Image: disk, Firmware: firmware, QEMU: qemu, QEMUData: dir,
-		Plugin: filepath.Join(dir, "plugin.so"), ExpectSerial: "login:", Serial: &serial})
+	result, err := Run(ctx, Config{Image: disk, Firmware: firmware, QEMU: qemu, QEMUData: fakeQEMUData(t),
+		Plugin: fakePlugin(t), ExpectSerial: "login:", Serial: &serial})
 	if err == nil || !strings.Contains(err.Error(), "VMBus plugin reported a failure") || !strings.Contains(err.Error(), "injected failure") || !result.SourceUnchanged {
 		t.Fatalf("failed plugin was accepted or evidence lost: result=%+v error=%v serial=%q", result, err, serial.String())
 	}
@@ -975,8 +977,8 @@ func TestRunnerStopsOnPluginFailureWithoutSerial(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	result, err := Run(ctx, Config{Image: disk, Firmware: firmware, QEMU: qemu, QEMUData: dir,
-		Plugin: filepath.Join(dir, "plugin.so"), ExpectSerial: "login:", Serial: io.Discard})
+	result, err := Run(ctx, Config{Image: disk, Firmware: firmware, QEMU: qemu, QEMUData: fakeQEMUData(t),
+		Plugin: fakePlugin(t), ExpectSerial: "login:", Serial: io.Discard})
 	if err == nil || errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "VMBus plugin reported a failure") || !strings.Contains(err.Error(), "injected failure") || !result.SourceUnchanged {
 		t.Fatalf("plugin failure did not stop the runner: result=%+v error=%v", result, err)
 	}
@@ -1009,8 +1011,8 @@ exec sleep 2
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	var serial bytes.Buffer
-	result, err := Run(ctx, Config{Image: disk, Firmware: firmware, QEMU: qemu, QEMUData: dir,
-		Plugin: filepath.Join(dir, "plugin.so"), ExpectSerial: "login:", Serial: &serial, ResourceDiskMiB: 1})
+	result, err := Run(ctx, Config{Image: disk, Firmware: firmware, QEMU: qemu, QEMUData: fakeQEMUData(t),
+		Plugin: fakePlugin(t), ExpectSerial: "login:", Serial: &serial, ResourceDiskMiB: 1})
 	if err != nil || !result.SourceUnchanged || !result.ResourceDiskOpened || !result.ResourceDiskWritten {
 		t.Fatalf("resource disk result: %+v: %v", result, err)
 	}
@@ -1056,8 +1058,8 @@ exec sleep 2
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	var serial bytes.Buffer
-	result, err := Run(ctx, Config{Image: disk, Firmware: firmware, QEMU: qemu, QEMUData: dir,
-		Plugin: filepath.Join(dir, "plugin.so"), ExpectSerial: "login:", Serial: &serial, NVMeBoot: true, ResourceDiskMiB: 1})
+	result, err := Run(ctx, Config{Image: disk, Firmware: firmware, QEMU: qemu, QEMUData: fakeQEMUData(t),
+		Plugin: fakePlugin(t), ExpectSerial: "login:", Serial: &serial, NVMeBoot: true, ResourceDiskMiB: 1})
 	if err != nil || !result.SourceUnchanged || !result.NVMeBoot || !result.ResourceDiskOpened || !result.ResourceDiskWritten {
 		t.Fatalf("NVMe resource result: %+v: %v", result, err)
 	}
@@ -1096,8 +1098,8 @@ exec sleep 2
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	var serial bytes.Buffer
-	result, err := Run(ctx, Config{Image: disk, Firmware: firmware, QEMU: qemu, QEMUData: dir,
-		Plugin: filepath.Join(dir, "plugin.so"), ExpectSerial: "login:", Serial: &serial, NVMeBoot: true})
+	result, err := Run(ctx, Config{Image: disk, Firmware: firmware, QEMU: qemu, QEMUData: fakeQEMUData(t),
+		Plugin: fakePlugin(t), ExpectSerial: "login:", Serial: &serial, NVMeBoot: true})
 	if err != nil || !result.SourceUnchanged || !result.NVMeBoot || !result.SerialMatched {
 		t.Fatalf("NVMe-only result: %+v: %v", result, err)
 	}
@@ -1121,8 +1123,8 @@ func TestRunnerCancelsProvisioningAndPreservesSource(t *testing.T) {
 	defer cancel()
 	var serial bytes.Buffer
 	diagnosticDone := make(chan struct{})
-	result, err := Run(ctx, Config{Image: disk, Firmware: firmware, QEMU: qemu, QEMUData: dir,
-		Plugin: filepath.Join(dir, "plugin.so"), Serial: &serial, ProvisioningMedia: true, VerifyProvisioning: true,
+	result, err := Run(ctx, Config{Image: disk, Firmware: firmware, QEMU: qemu, QEMUData: fakeQEMUData(t),
+		Plugin: fakePlugin(t), Serial: &serial, ProvisioningMedia: true, VerifyProvisioning: true,
 		guestDiagnostic: func(ctx context.Context, _ func(context.Context) (net.Conn, error), _ ssh.Signer) {
 			<-ctx.Done()
 			close(diagnosticDone)
@@ -1206,8 +1208,8 @@ time.sleep(10)`, false},
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
 			var serial bytes.Buffer
-			result, err := Run(ctx, Config{Image: disk, Firmware: firmware, QEMU: qemu, QEMUData: dir,
-				Plugin: filepath.Join(dir, "plugin.so"), ExpectSerial: "login:", Serial: &serial})
+			result, err := Run(ctx, Config{Image: disk, Firmware: firmware, QEMU: qemu, QEMUData: fakeQEMUData(t),
+				Plugin: fakePlugin(t), ExpectSerial: "login:", Serial: &serial})
 			if !result.SourceUnchanged {
 				t.Fatalf("source not verified: %+v error=%v", result, err)
 			}
@@ -1261,8 +1263,8 @@ time.sleep(10)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	var serial bytes.Buffer
-	result, err := Run(ctx, Config{Image: disk, Firmware: firmware, QEMU: qemu, QEMUData: dir,
-		Plugin: filepath.Join(dir, "plugin.so"), ExpectSerial: "login:", Serial: &serial})
+	result, err := Run(ctx, Config{Image: disk, Firmware: firmware, QEMU: qemu, QEMUData: fakeQEMUData(t),
+		Plugin: fakePlugin(t), ExpectSerial: "login:", Serial: &serial})
 	if err == nil || !strings.Contains(err.Error(), "guest network") || !result.SerialMatched || !result.SourceUnchanged {
 		t.Fatalf("earlier EOF was lost after serial completion: %+v error=%v serial=%q", result, err, serial.String())
 	}
@@ -1306,8 +1308,8 @@ time.sleep(10)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	var serial bytes.Buffer
-	result, err := Run(ctx, Config{Image: disk, Firmware: firmware, QEMU: qemu, QEMUData: dir,
-		Plugin: filepath.Join(dir, "plugin.so"), ExpectSerial: "login:", Serial: &serial,
+	result, err := Run(ctx, Config{Image: disk, Firmware: firmware, QEMU: qemu, QEMUData: fakeQEMUData(t),
+		Plugin: fakePlugin(t), ExpectSerial: "login:", Serial: &serial,
 		MemoryMiB: 2048, smpProbe: true, smpSharedRAM: true, smpSharedRAMIO: true})
 	if err != nil || !result.SerialMatched || !result.SourceUnchanged || !result.sharedRAMAtomicsSeen || !result.sharedRAMIOSeen {
 		t.Fatalf("shared RAM runner: %+v: %v", result, err)
@@ -1351,8 +1353,8 @@ time.sleep(10)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	var serial bytes.Buffer
-	result, err := Run(ctx, Config{Image: disk, Firmware: firmware, QEMU: qemu, QEMUData: dir,
-		Plugin: filepath.Join(dir, "plugin.so"), ExpectSerial: "login:", Serial: &serial, IndependentWorker: true})
+	result, err := Run(ctx, Config{Image: disk, Firmware: firmware, QEMU: qemu, QEMUData: fakeQEMUData(t),
+		Plugin: fakePlugin(t), ExpectSerial: "login:", Serial: &serial, IndependentWorker: true})
 	if err == nil || !strings.Contains(err.Error(), "independent VMBus worker or interrupt delivery was not observed") || !result.SourceUnchanged || result.ExternalInterruptWrites != 0 {
 		t.Fatalf("missing worker evidence: %+v: %v", result, err)
 	}
@@ -1383,8 +1385,8 @@ time.sleep(.5)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	result, err := Run(ctx, Config{Image: disk, Firmware: firmware, QEMU: qemu, QEMUData: dir,
-		Plugin: filepath.Join(dir, "plugin.so"), ExpectSerial: "login:", Serial: io.Discard,
+	result, err := Run(ctx, Config{Image: disk, Firmware: firmware, QEMU: qemu, QEMUData: fakeQEMUData(t),
+		Plugin: fakePlugin(t), ExpectSerial: "login:", Serial: io.Discard,
 		IndependentWorker: true, AllowGuestReboot: true})
 	if err == nil || !strings.Contains(err.Error(), "independent VMBus worker or interrupt delivery was not observed") || !result.SourceUnchanged || result.GuestReboots != 0 {
 		t.Fatalf("reset without worker evidence: %+v: %v", result, err)
@@ -1409,8 +1411,8 @@ func TestRunnerDoesNotFinishOnSerialWithoutGuestNetwork(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	var serial bytes.Buffer
-	result, err := Run(ctx, Config{Image: disk, Firmware: firmware, QEMU: qemu, QEMUData: dir,
-		Plugin: filepath.Join(dir, "plugin.so"), ExpectSerial: "login:", Serial: &serial, VerifyGuestNetwork: true})
+	result, err := Run(ctx, Config{Image: disk, Firmware: firmware, QEMU: qemu, QEMUData: fakeQEMUData(t),
+		Plugin: fakePlugin(t), ExpectSerial: "login:", Serial: &serial, VerifyGuestNetwork: true})
 	if !errors.Is(err, context.DeadlineExceeded) || !result.SerialMatched || !result.GuestNetworkCheck || result.GuestNetworkVerified || !result.SourceUnchanged {
 		t.Fatalf("serial alone completed network check: %+v error=%v", result, err)
 	}
@@ -1475,8 +1477,8 @@ else:
 			if tc.resource {
 				resourceMiB = 1
 			}
-			result, err := Run(ctx, Config{Image: disk, Firmware: firmware, QEMU: qemu, QEMUData: dir,
-				Plugin: filepath.Join(dir, "plugin.so"), DiskSizeMiB: tc.diskSizeMiB, AllowGuestReboot: true,
+			result, err := Run(ctx, Config{Image: disk, Firmware: firmware, QEMU: qemu, QEMUData: fakeQEMUData(t),
+				Plugin: fakePlugin(t), DiskSizeMiB: tc.diskSizeMiB, AllowGuestReboot: true,
 				ResourceDiskMiB: resourceMiB, VerifyShutdown: tc.shutdown, ExpectSerial: "login:", Serial: io.Discard})
 			if !result.SourceUnchanged || result.GuestReboots != map[bool]int{true: 3, false: 1}[tc.alwaysReset] ||
 				(tc.alwaysReset && (err == nil || !strings.Contains(err.Error(), "reboot limit"))) || (!tc.alwaysReset && (err != nil || !result.SerialMatched)) {
@@ -1523,8 +1525,8 @@ func TestRunnerExpandedDiskResetMonitor(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			result, err := Run(ctx, Config{Image: disk, Firmware: firmware, QEMU: qemu, QEMUData: dir,
-				Plugin: filepath.Join(dir, "plugin.so"), DiskSizeMiB: 1, ExpectSerial: "login:", Serial: io.Discard})
+			result, err := Run(ctx, Config{Image: disk, Firmware: firmware, QEMU: qemu, QEMUData: fakeQEMUData(t),
+				Plugin: fakePlugin(t), DiskSizeMiB: 1, ExpectSerial: "login:", Serial: io.Discard})
 			if (err == nil) != tc.success || errors.Is(err, errGuestReset) != tc.reset || result.GuestRebootRequested != tc.reset || !result.SourceUnchanged {
 				t.Fatalf("reset monitor: %+v: %v", result, err)
 			}
@@ -1582,7 +1584,7 @@ time.sleep(10)
 			defer cancel()
 			var serial bytes.Buffer
 			capture := filepath.Join(dir, "captured.raw")
-			result, err := Run(ctx, Config{Image: disk, Firmware: firmware, QEMU: qemu, QEMUData: dir, Plugin: filepath.Join(dir, "plugin.so"), ExpectSerial: "login:", Serial: &serial, VerifyShutdown: true, captureShutdownPath: capture})
+			result, err := Run(ctx, Config{Image: disk, Firmware: firmware, QEMU: qemu, QEMUData: fakeQEMUData(t), Plugin: fakePlugin(t), ExpectSerial: "login:", Serial: &serial, VerifyShutdown: true, captureShutdownPath: capture})
 			if (err == nil) != tc.want || !result.SourceUnchanged || !result.SerialMatched {
 				t.Fatalf("shutdown: %+v: %v", result, err)
 			}
@@ -1627,8 +1629,8 @@ time.sleep(30)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	result, err := Run(ctx, Config{Image: disk, Firmware: firmware, QEMU: qemu, QEMUData: dir,
-		Plugin: filepath.Join(dir, "plugin.so"), AllowGuestReboot: true, VerifyShutdown: true,
+	result, err := Run(ctx, Config{Image: disk, Firmware: firmware, QEMU: qemu, QEMUData: fakeQEMUData(t),
+		Plugin: fakePlugin(t), AllowGuestReboot: true, VerifyShutdown: true,
 		ExpectSerial: "login:", Serial: io.Discard})
 	if err == nil || !strings.Contains(err.Error(), "guest reset could not be safely continued") || !result.GuestRebootRequested || result.GuestReboots != 0 || !result.SourceUnchanged {
 		t.Fatalf("stalled QEMU after reset: %+v: %v", result, err)

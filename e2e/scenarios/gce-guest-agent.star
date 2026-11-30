@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 # The GCE guest agent alone (cloud-init inactive) on a prepared agent-only
 # fixture: account and key delivery by the agent, native startup scripts and
 # a runtime project ssh-keys update picked up through the agent's metadata

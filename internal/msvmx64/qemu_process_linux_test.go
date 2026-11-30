@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 //go:build linux
 
 package msvmx64
@@ -5,10 +7,12 @@ package msvmx64
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -116,4 +120,100 @@ func processAlive(pid int) (bool, string) {
 		return false, "zombie"
 	}
 	return true, strings.Join(fields[:min(1, len(fields))], "")
+}
+
+// On Linux the private plugin copy is a sealed memory file, not a file under
+// TMPDIR, so a noexec TMPDIR cannot stop QEMU from loading it and no process
+// can change it after it is digested.
+func TestPreparePluginUsesSealedMemoryFile(t *testing.T) {
+	ctx := context.Background()
+	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "missing"))
+	source, want := fakePlugin(t), fmt.Sprintf("%x", sha256.Sum256([]byte("plugin")))
+	dir := t.TempDir()
+	copied, err := preparePlugin(ctx, source, dir, want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer copied.Close()
+	if copied.location != pluginCopySealedMemory || copied.path != "/proc/self/fd/4" || copied.digest != want || copied.file == nil {
+		t.Fatalf("sealed copy: %+v", copied)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Fatalf("sealed copy also wrote the run directory: %v %v", entries, err)
+	}
+	if strings.HasPrefix(copied.path, os.TempDir()) {
+		t.Fatalf("plugin copy is under TMPDIR: %s", copied.path)
+	}
+	// Replacing the source does not change the copy.
+	if err := os.WriteFile(source, []byte("replaced"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(inheritedFDPath(int(copied.file.Fd()))); err != nil || string(data) != "plugin" {
+		t.Fatalf("sealed copy content: %q %v", data, err)
+	}
+	if _, err := copied.file.WriteAt([]byte("x"), 0); err == nil {
+		t.Fatal("sealed copy accepted a write")
+	}
+	if err := copied.file.Truncate(0); err == nil {
+		t.Fatal("sealed copy accepted truncation")
+	}
+	if _, err := preparePlugin(ctx, source, dir, want); err == nil || !strings.Contains(err.Error(), "digest mismatch") {
+		t.Fatalf("replaced plugin accepted: %v", err)
+	}
+}
+
+// QEMU is started from the descriptor that was digested and inherits the
+// sealed plugin copy at the descriptor named on its command line. A path
+// replaced after the digest does not change what runs.
+func TestQEMUCommandUsesDigestedFiles(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	qemu := filepath.Join(dir, "qemu-system-x86_64")
+	script := "#!/bin/sh\necho original \"$1\"\ncat " + inheritedFDPath(pluginCopyFD) + "\n"
+	if err := os.WriteFile(qemu, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	exe, err := openQEMU(ctx, qemu, fmt.Sprintf("%x", sha256.Sum256([]byte(script))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer exe.Close()
+	if !exe.viaFD || exe.executedFrom() != "digested-descriptor" {
+		t.Fatalf("QEMU would be started by path: %+v", exe)
+	}
+	plugin, err := preparePlugin(ctx, fakePlugin(t), t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer plugin.Close()
+	replacement := qemu + ".new"
+	if err := os.WriteFile(replacement, []byte("#!/bin/sh\necho replaced\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(replacement, qemu); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(ctx, qemu, "argument")
+	attachQEMUFiles(cmd, exe, plugin)
+	if cmd.Path != "/proc/self/fd/3" || cmd.Args[0] != qemu || len(cmd.ExtraFiles) != 2 {
+		t.Fatalf("command: path %q args %q files %d", cmd.Path, cmd.Args, len(cmd.ExtraFiles))
+	}
+	output, err := cmd.CombinedOutput()
+	if err != nil || string(output) != "original argument\nplugin" {
+		t.Fatalf("QEMU output %q: %v", output, err)
+	}
+	if err := exe.verify(ctx); err != nil {
+		t.Fatalf("digested executable rejected: %v", err)
+	}
+}
+
+// The fallback check reads the mount's noexec flag. /proc is normally
+// mounted noexec; a missing directory is not reported as noexec.
+func TestDirNoexec(t *testing.T) {
+	if dirNoexec(filepath.Join(t.TempDir(), "missing")) {
+		t.Fatal("missing directory reported as noexec")
+	}
+	if !dirNoexec("/proc") {
+		t.Skip("/proc is not mounted noexec on this host")
+	}
 }

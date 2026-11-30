@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 """Stage the experimental EBS Identify Controller subset into pinned QEMU."""
 import hashlib
 from pathlib import Path

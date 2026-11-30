@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 package verify
 
 // The selected native instance-ID state and managed-key marker are the legacy

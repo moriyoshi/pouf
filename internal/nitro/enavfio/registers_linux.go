@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 //go:build linux
 
 // Package enavfio adapts the ENA model to vfio-user PCI region messages.

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 # GCE provisioning: the GCE profile's local DNS (metadata.google.internal) and
 # metadata server, cloud-init, user data, a caller-supplied SSH key and a
 # serial marker, verified over the authenticated SSH session; a workload that

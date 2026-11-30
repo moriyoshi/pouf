@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 # EC2 provisioning: IMDSv2 metadata, cloud-init, user data, a caller-supplied
 # SSH key and a serial marker, verified over the authenticated SSH session.
 # Two runs: one whose workload passes and one whose workload exits 7, which

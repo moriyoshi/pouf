@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 //go:build linux
 
 // Package vfiouser implements transport primitives for a separately hosted PCI

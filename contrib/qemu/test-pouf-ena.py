@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 """Exercise the experimental ENA PCI/MMIO/admin path with QEMU qtest."""
 import socket
 import struct

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 """Checks for source extraction and the packaged executable acceptance gate."""
 import importlib.util
 import subprocess

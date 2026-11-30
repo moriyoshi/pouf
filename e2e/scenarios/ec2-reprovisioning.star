@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 # EC2 reprovisioning: provision an instance, power it off, capture its disk
 # and boot the capture as a new EC2 instance with replacement user data.
 # fresh-instance must pass: a new instance identity, a new boot, the new

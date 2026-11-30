@@ -28,6 +28,7 @@ addresses.
 | Item | Value |
 | --- | --- |
 | Subnet | `10.0.2.0/24` |
+| Lease mask | `/32` for `gce` overlays, `/24` for other providers and for the one-guest network |
 | Gateway, DHCP, DNS | `10.0.2.2`, MAC `52:54:00:12:34:01` |
 | Attachment *i* (0-based) | IP `10.0.2.(15+i)`, MAC `52:54:00:12:34:(0x56+i)` |
 | Maximum attachments | 64 (`.15` to `.78`) |
@@ -46,6 +47,9 @@ type FabricConfig struct {
 	// Metadata, WireServer and HostPlugin select which service addresses
 	// exist. Handlers are supplied per attachment.
 	Metadata, WireServer, HostPlugin bool
+	// LeasePrefix is the DHCP lease mask: 0 selects the provider default
+	// (32 for "gce", 24 otherwise); 24 and 32 are accepted.
+	LeasePrefix int
 }
 
 func NewFabric(ctx context.Context, cfg FabricConfig) (*Fabric, error)
@@ -96,7 +100,10 @@ publicly documented VPC behavior.
 - **Port security.** A frame from a port is dropped and counted
   (`spoofed_frames_dropped`) unless its source MAC is the port's lease MAC.
   - Its IPv4 source must be the lease IP. `0.0.0.0` is allowed only for
-    DHCP client traffic (UDP 68 to 67).
+    DHCP client traffic (UDP 68 to 67) and for IGMP reports to link-local
+    multicast `224.0.0.0/24`. RFC 3376 §4.2.13 permits those from a host
+    that has no address yet, and Linux sends them while it reconfigures an
+    interface. They are dropped like any other non-DHCP multicast.
   - An ARP sender IP must be the lease IP, or `0.0.0.0` for a probe.
 - **ARP from a port is never delivered to another port.**
   - A request for a service address (gateway, DNS, metadata, WireServer)
@@ -126,8 +133,14 @@ publicly documented VPC behavior.
     lease.
 - **Legacy behavior is unchanged.** With one attachment there are no peer
   leases, so a one-guest network still exchanges exactly today's frames.
-  DHCP keeps its current `/24` subnet mask for every provider. GCE's `/32`
-  lease is a separate follow-up, because it changes validated guest boots.
+  DHCP on the one-guest network keeps its `/24` subnet mask for every
+  provider.
+- **Lease prefix.** `gce` overlays lease a `/32`, as Compute Engine does.
+  Option 121 then lists `10.0.2.2/32` on-link first, then `0.0.0.0/0` via
+  `10.0.2.2` and the metadata host route. A `/32` guest ARPs only for the
+  gateway and sends peer traffic to the gateway MAC, which the router
+  forwards by IP. Other providers lease a `/24`. Overlay snapshots and
+  overlay-mode reports carry `lease_prefix`.
 - **Failure isolation.** A stream error on one port is reported on that
   attachment's `Errors()` and detaches only that port. A services-stack
   failure is reported to every attachment.

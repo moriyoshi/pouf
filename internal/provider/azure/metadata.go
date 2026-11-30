@@ -1,8 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 package azure
 
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
@@ -29,8 +32,23 @@ type Config struct {
 	PrivateIP  string
 	MAC        string
 	PublicKeys []string
-	UserData   []byte
+	// UserData is the OVF custom data on the provisioning media. Azure
+	// never serves custom data through IMDS.
+	UserData []byte
+	// IMDSUserData is the VM's user data, a VM property separate from the
+	// custom data. IMDS serves it base64-encoded as compute/userData for
+	// api-version 2021-01-01 and newer; when it is empty the property is
+	// the empty string, as IMDS reports missing values.
+	IMDSUserData []byte
 }
+
+// MaxIMDSUserDataBytes is Azure's documented user data limit ("can't exceed
+// 64 KB"), applied to the decoded content as for custom data.
+const MaxIMDSUserDataBytes = 64 * 1024
+
+// userDataAPIVersion is the first api-version whose compute schema has
+// userData.
+const userDataAPIVersion = "2021-01-01"
 
 type FabricSnapshot struct {
 	GoalStates            uint64 `json:"goal_states"`
@@ -64,7 +82,7 @@ var hostname = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$
 // The advertised versions apply to the implemented instance metadata subset,
 // not to unimplemented IMDS categories or the full Azure schemas.
 var instanceAPIVersions = [...]string{
-	"2018-02-01", "2019-06-01", "2020-09-01", "2021-02-01", "2021-08-01", "2025-04-07",
+	"2018-02-01", "2019-06-01", "2020-09-01", userDataAPIVersion, "2021-02-01", "2021-08-01", "2025-04-07",
 }
 
 func New(c Config, metadataTrace, wireTrace io.Writer) (*Service, error) {
@@ -104,6 +122,9 @@ func New(c Config, metadataTrace, wireTrace io.Writer) (*Service, error) {
 	if len(c.UserData) > 65536 {
 		return nil, errors.New("Azure custom data exceeds 64 KiB")
 	}
+	if len(c.IMDSUserData) > MaxIMDSUserDataBytes {
+		return nil, errors.New("Azure IMDS user data exceeds 64 KiB")
+	}
 	keys := []string{}
 	seen := map[string]bool{}
 	size := 0
@@ -126,6 +147,7 @@ func New(c Config, metadataTrace, wireTrace io.Writer) (*Service, error) {
 	}
 	c.PublicKeys = keys
 	c.UserData = append([]byte(nil), c.UserData...)
+	c.IMDSUserData = append([]byte(nil), c.IMDSUserData...)
 	sum := sha256.Sum256([]byte("pouf/azure/container/" + c.VMID))
 	raw := hex.EncodeToString(sum[:16])
 	container := raw[:8] + "-" + raw[8:12] + "-" + raw[12:16] + "-" + raw[16:20] + "-" + raw[20:]
@@ -221,7 +243,7 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(rw, r)
 		return
 	}
-	var value any = s.instance()
+	var value any = s.instance(version)
 	if path != prefix {
 		for _, part := range strings.Split(strings.TrimPrefix(path, prefix+"/"), "/") {
 			switch node := value.(type) {
@@ -249,9 +271,9 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		data := value.(map[string]any)
 		data["extended"] = map[string]any{"compute": map[string]any{"ppsType": "None"}}
 	}
+	text, leaf := value.(string)
 	if q.Get("format") == "text" {
-		text, ok := value.(string)
-		if !ok {
+		if !leaf {
 			http.Error(rw, "text format requires a leaf field", 400)
 			return
 		}
@@ -259,21 +281,34 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(rw, text)
 		return
 	}
+	// IMDS documents that format=json does not work for a leaf node; the
+	// request must ask for format=text explicitly.
+	if leaf {
+		http.Error(rw, "a leaf field requires format=text", 400)
+		return
+	}
 	_ = json.NewEncoder(rw).Encode(value)
 }
-func (s *Service) instance() map[string]any {
+
+// instance is the static instance document for an accepted api-version.
+func (s *Service) instance(version string) map[string]any {
 	c := s.config
 	keys := []any{}
 	for _, key := range c.PublicKeys {
 		keys = append(keys, map[string]any{"keyData": key, "path": "/home/" + c.AdminUser + "/.ssh/authorized_keys"})
 	}
+	compute := map[string]any{
+		"azEnvironment": "AzurePublicCloud", "location": c.Location, "zone": c.Zone, "name": c.Hostname, "vmId": c.VMID,
+		"vmSize": "pouf.local", "osType": "Linux", "platformFaultDomain": "0", "platformUpdateDomain": "0",
+		"subscriptionId": "00000000-0000-0000-0000-000000000000", "resourceGroupName": "pouf-local",
+		"publicKeys": keys, "osProfile": map[string]any{"adminUsername": c.AdminUser, "computerName": c.Hostname, "disablePasswordAuthentication": "true"},
+	}
+	// The versions are ISO dates, so string order is release order.
+	if version >= userDataAPIVersion {
+		compute["userData"] = base64.StdEncoding.EncodeToString(c.IMDSUserData)
+	}
 	return map[string]any{
-		"compute": map[string]any{
-			"azEnvironment": "AzurePublicCloud", "location": c.Location, "zone": c.Zone, "name": c.Hostname, "vmId": c.VMID,
-			"vmSize": "pouf.local", "osType": "Linux", "platformFaultDomain": "0", "platformUpdateDomain": "0",
-			"subscriptionId": "00000000-0000-0000-0000-000000000000", "resourceGroupName": "pouf-local",
-			"publicKeys": keys, "osProfile": map[string]any{"adminUsername": c.AdminUser, "computerName": c.Hostname, "disablePasswordAuthentication": "true"},
-		},
+		"compute": compute,
 		"network": map[string]any{"interface": []any{map[string]any{
 			"macAddress": strings.ToUpper(strings.ReplaceAll(c.MAC, ":", "")),
 			"ipv4":       map[string]any{"ipAddress": []any{map[string]any{"privateIpAddress": c.PrivateIP, "publicIpAddress": ""}}, "subnet": []any{map[string]any{"address": "10.0.2.0", "prefix": "24"}}},

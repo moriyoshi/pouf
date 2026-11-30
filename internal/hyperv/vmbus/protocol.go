@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 // Package vmbus implements a bounded VMBus protocol engine. It does not create
 // a Hyper-V transport: a VMM adapter must provide guest RAM, hypercall routing,
 // SynIC message/event delivery, and ACPI/CPU discovery. See docs/VMBUS.md.

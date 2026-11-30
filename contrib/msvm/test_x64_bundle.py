@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 """Exercise Azure x64 bundle composition without building QEMU."""
 import hashlib
 import json

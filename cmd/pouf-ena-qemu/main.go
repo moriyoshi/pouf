@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 // Command pouf-ena-qemu provides an experimental in-process C ABI for ENA.
 // It is not a QEMU device and is not a complete ENA implementation.
 package main

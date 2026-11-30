@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 // Package msvmcli implements the experimental Azure ARM64 serial boot check.
 package msvmcli
 

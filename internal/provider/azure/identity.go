@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 // Package azure supplies a bounded synthetic Azure cloud-init environment.
 package azure
 

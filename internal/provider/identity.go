@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 // Package provider defines evidence shared by synthetic machine profiles.
 package provider
 

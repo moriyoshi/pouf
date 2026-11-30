@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 # GCE startup scripts through the guest's native runner (the
 # google-startup-scripts service of a prepared fixture image), verified with
 # cloud-init provisioning. Three runs: an instance startup-script that

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 package msvmx64
 
 import (
@@ -266,7 +268,7 @@ func checkEFIFallbackRunnerDiagnostic(t *testing.T, firmware string, img []byte)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	var delivered []string
-	result, err := Run(ctx, Config{Image: disk, Firmware: firmware, QEMU: qemu, QEMUData: dir, Plugin: filepath.Join(dir, "plugin.so"), ExpectSerial: "login:", Serial: io.Discard, Diagnostic: func(message string) {
+	result, err := Run(ctx, Config{Image: disk, Firmware: firmware, QEMU: qemu, QEMUData: fakeQEMUData(t), Plugin: fakePlugin(t), ExpectSerial: "login:", Serial: io.Discard, Diagnostic: func(message string) {
 		delivered = append(delivered, message)
 		if writeErr := os.WriteFile(sentinel, nil, 0600); writeErr != nil {
 			t.Errorf("write diagnostic sentinel: %v", writeErr)

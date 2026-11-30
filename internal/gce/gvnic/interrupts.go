@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 package gvnic
 
 // Interrupt flags: DPDK gVNIC base definitions, MIT:

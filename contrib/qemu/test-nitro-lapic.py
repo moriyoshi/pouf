@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 """Measure BIOS boot-sector BSP LAPIC state with real guest instructions."""
 import argparse
 import json

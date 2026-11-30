@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 package vmcli
 
 import (
@@ -70,5 +72,57 @@ func TestOverlayFabricConfig(t *testing.T) {
 	}
 	if e, err := EgressOptions("", nil, nil); e != nil || err != nil {
 		t.Fatalf("%v %v", e, err)
+	}
+}
+
+func TestAzureUserDataFlag(t *testing.T) {
+	in := cliconfig.Inputs{NoUserConfig: true}
+	dir := t.TempDir()
+	data := filepath.Join(dir, "imds-user-data")
+	custom := filepath.Join(dir, "custom-data")
+	if err := os.WriteFile(data, []byte("imds user data\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(custom, []byte("#cloud-config\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	base := []string{"--arch", "amd64", "--verify-provisioning", "--ssh-user", "debian"}
+	for _, selector := range [][]string{{"--metadata", "azure"}, {"--profile", "azure"}} {
+		args := append(append(append([]string(nil), base...), selector...), "--user-data", custom, "--azure-user-data", data, "disk.raw")
+		inv, err := Parse("check", args, &bytes.Buffer{}, in, nil)
+		if err != nil {
+			t.Fatalf("%v: %v", selector, err)
+		}
+		a := inv.Opts.AzureMetadata
+		if string(a.IMDSUserData) != "imds user data\n" || string(a.UserData) != "#cloud-config\n" {
+			t.Fatalf("%v: custom data %q, IMDS user data %q", selector, a.UserData, a.IMDSUserData)
+		}
+	}
+	// Without the flag the IMDS user data stays empty; --user-data is custom data only.
+	inv, err := Parse("check", append(append([]string(nil), base...), "--metadata", "azure", "--user-data", custom, "disk.raw"), &bytes.Buffer{}, in, nil)
+	if err != nil || inv.Opts.AzureMetadata.IMDSUserData != nil {
+		t.Fatalf("default: %v %q", err, inv.Opts.AzureMetadata.IMDSUserData)
+	}
+	for _, metadata := range []string{"ec2", "gce", "none"} {
+		args := []string{"--arch", "amd64", "--metadata", metadata, "--azure-user-data", data, "disk.raw"}
+		if _, err := Parse("run", args, &bytes.Buffer{}, in, nil); err == nil || !strings.Contains(err.Error(), "--azure-user-data requires --metadata azure") {
+			t.Fatalf("%s accepted --azure-user-data: %v", metadata, err)
+		}
+	}
+	big := filepath.Join(dir, "big")
+	if err := os.WriteFile(big, make([]byte, 64*1024+1), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	limit := filepath.Join(dir, "limit")
+	if err := os.WriteFile(limit, make([]byte, 64*1024), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	args := append(append([]string(nil), base...), "--metadata", "azure", "--azure-user-data", limit, "disk.raw")
+	if inv, err := Parse("check", args, &bytes.Buffer{}, in, nil); err != nil || len(inv.Opts.AzureMetadata.IMDSUserData) != 64*1024 {
+		t.Fatalf("64 KiB user data: %v", err)
+	}
+	args = append(append([]string(nil), base...), "--metadata", "azure", "--azure-user-data", big, "disk.raw")
+	if _, err := Parse("check", args, &bytes.Buffer{}, in, nil); err == nil || !strings.Contains(err.Error(), "exceeds 65536 bytes") {
+		t.Fatalf("oversized user data: %v", err)
 	}
 }

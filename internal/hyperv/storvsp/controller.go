@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 // Package storvsp implements a bounded, single-LUN Hyper-V synthetic SCSI
 // controller. The VMBus transport and disposable block backend are supplied by
 // the caller. This package never opens host files or interprets guest addresses.

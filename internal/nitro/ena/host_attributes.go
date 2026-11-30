@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 package ena
 
 // Host attribute format: DPDK ENA definitions, BSD-3-Clause:

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 // Package ena implements components of an experimental ENA device.
 // It does not yet provide a PCI device or networking.
 package ena

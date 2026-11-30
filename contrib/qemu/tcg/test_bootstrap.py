@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 """Failure-path checks for the CPU bootstrap installer and guest probe."""
 import importlib.util
 from pathlib import Path

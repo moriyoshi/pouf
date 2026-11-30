@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 // Package e2e is a Starlark-driven end-to-end test harness for pouf. A
 // scenario (e2e/scenarios/*.star) defines overlay networks and VMs, boots
 // them through qemu.Run in hold mode, runs commands in the verified guests

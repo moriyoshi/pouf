@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 # EC2 reboot: verify provisioning, request a graceful guest reboot and verify
 # the second boot: a new kernel boot ID, the same SSH host identity, a file
 # written on the first boot still present and once-per-instance user data

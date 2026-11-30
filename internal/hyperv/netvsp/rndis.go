@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 // Package netvsp contains building blocks for a Hyper-V synthetic NIC.
 // RNDIS is not an NVSP transport or a complete guest-facing device.
 package netvsp

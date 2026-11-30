@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 """Compile the shims against a configured QEMU 8.2.2 build's real C headers.
 
 This is an API/object check, not a linked KVM build or native guest test.

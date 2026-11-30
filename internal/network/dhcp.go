@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 package network
 
 import (
@@ -32,7 +34,7 @@ func (f *Fabric) serveDHCP() {
 		if att == nil {
 			continue
 		}
-		reply := dhcpReplyFor(request, att.mac, att.ip, f.cfg.Metadata, f.cfg.Provider, f.cfg.MTU, f.dns)
+		reply := dhcpReplyFor(request, att.mac, att.ip, f.cfg.LeasePrefix, f.cfg.Metadata, f.cfg.Provider, f.cfg.MTU, f.dns)
 		if reply == nil {
 			continue
 		}
@@ -77,12 +79,12 @@ func dhcpReplyProfileMTU(request *dhcpv4.DHCPv4, metadata bool, provider string,
 
 func dhcpReplyProfileMTUWithDNS(request *dhcpv4.DHCPv4, metadata bool, provider string, mtu uint16, dns string) *dhcpv4.DHCPv4 {
 	mac, _ := net.ParseMAC(GuestMAC)
-	return dhcpReplyFor(request, mac, net.ParseIP(GuestIP), metadata, provider, mtu, dns)
+	return dhcpReplyFor(request, mac, net.ParseIP(GuestIP), 24, metadata, provider, mtu, dns)
 }
 
 // dhcpReplyFor answers a request from the client with the given MAC, leasing
-// it the fixed address leaseIP.
-func dhcpReplyFor(request *dhcpv4.DHCPv4, mac net.HardwareAddr, leaseIP net.IP, metadata bool, provider string, mtu uint16, dns string) *dhcpv4.DHCPv4 {
+// it the fixed address leaseIP with a subnet mask of prefix bits (24 or 32).
+func dhcpReplyFor(request *dhcpv4.DHCPv4, mac net.HardwareAddr, leaseIP net.IP, prefix int, metadata bool, provider string, mtu uint16, dns string) *dhcpv4.DHCPv4 {
 	if request.OpCode != dhcpv4.OpcodeBootRequest || !bytes.Equal(request.ClientHWAddr, mac) || !request.GatewayIPAddr.IsUnspecified() {
 		return nil
 	}
@@ -117,7 +119,7 @@ func dhcpReplyFor(request *dhcpv4.DHCPv4, mac net.HardwareAddr, leaseIP net.IP, 
 		reply.YourIPAddr = leaseIP
 		reply.UpdateOption(dhcpv4.OptIPAddressLeaseTime(time.Hour))
 	}
-	reply.UpdateOption(dhcpv4.OptSubnetMask(net.CIDRMask(24, 32)))
+	reply.UpdateOption(dhcpv4.OptSubnetMask(net.CIDRMask(prefix, 32)))
 	reply.UpdateOption(dhcpv4.OptRouter(net.ParseIP(GatewayIP)))
 	if metadata && provider == "gce" {
 		// RFC 3397 search domains: preserve local fixtures and make the
@@ -132,7 +134,15 @@ func dhcpReplyFor(request *dhcpv4.DHCPv4, mac net.HardwareAddr, leaseIP net.IP, 
 	reply.UpdateOption(dhcpv4.Option{Code: dhcpv4.OptionInterfaceMTU, Value: dhcpv4.Uint16(mtu)})
 	// RFC 3442 clients ignore the router option when classless routes exist,
 	// so include the default route alongside the metadata host route.
-	routes := []*dhcpv4.Route{{Dest: &net.IPNet{IP: net.IPv4zero, Mask: net.CIDRMask(0, 32)}, Router: net.ParseIP(GatewayIP)}}
+	var routes []*dhcpv4.Route
+	if prefix == 32 {
+		// A /32 lease, as on Compute Engine, leaves the gateway off-link. An
+		// RFC 3442 route with router 0.0.0.0 makes it on-link; it comes first
+		// so clients that install routes in order can reach the gateway
+		// before adding the default route through it.
+		routes = append(routes, &dhcpv4.Route{Dest: &net.IPNet{IP: net.ParseIP(GatewayIP).To4(), Mask: net.CIDRMask(32, 32)}, Router: net.IPv4zero})
+	}
+	routes = append(routes, &dhcpv4.Route{Dest: &net.IPNet{IP: net.IPv4zero, Mask: net.CIDRMask(0, 32)}, Router: net.ParseIP(GatewayIP)})
 	if metadata {
 		routes = append(routes, &dhcpv4.Route{Dest: &net.IPNet{IP: net.ParseIP(MetadataIP), Mask: net.CIDRMask(32, 32)}, Router: net.ParseIP(GatewayIP)})
 	}

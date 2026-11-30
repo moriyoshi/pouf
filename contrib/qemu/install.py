@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 """Stage the optional Pouf VMBus devices into an explicit QEMU 8.2.2 tree."""
 import argparse
 import hashlib

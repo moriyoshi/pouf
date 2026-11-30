@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 // Package gvnic implements components of an experimental GCE gVNIC device.
 // A QEMU PCI transport exposes its experimental GQI implementation.
 package gvnic

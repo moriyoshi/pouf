@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 package vmbus
 
 // Fragmented GPADL control messages are assembled incrementally. Reservation

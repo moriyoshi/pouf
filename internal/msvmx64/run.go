@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 // Package msvmx64 provides an experimental, single-vCPU Azure x64 TCG check.
 package msvmx64
 
@@ -131,6 +133,12 @@ type Result struct {
 	SourceSHA256                                                    string                `json:"source_sha256"`
 	FirmwareSHA256                                                  string                `json:"firmware_sha256"`
 	PluginSHA256                                                    string                `json:"plugin_sha256,omitempty"`
+	PluginCopy                                                      string                `json:"plugin_copy,omitempty"`
+	QEMUSHA256                                                      string                `json:"qemu_sha256,omitempty"`
+	QEMUExecutedFrom                                                string                `json:"qemu_executed_from,omitempty"`
+	QEMUDataSHA256                                                  string                `json:"qemu_data_sha256,omitempty"`
+	QEMUDataEntries                                                 int                   `json:"qemu_data_entries,omitempty"`
+	QEMUUnchanged                                                   bool                  `json:"qemu_unchanged"`
 	SourceUnchanged                                                 bool                  `json:"source_unchanged"`
 	GuestDiagnostics                                                []string              `json:"guest_diagnostics,omitempty"`
 	SerialMatched                                                   bool                  `json:"serial_matched"`
@@ -826,7 +834,7 @@ func runOnce(ctx context.Context, c Config) (result Result, err error) {
 		return result, errors.New("resource disk must be between 0 and 1048576 MiB")
 	}
 	result.ResourceDiskMiB = c.ResourceDiskMiB
-	var bundleFirmwareSHA256, bundlePluginSHA256 string
+	var bundleFirmwareSHA256, bundlePluginSHA256, bundleQEMUSHA256 string
 	if c.Bundle != "" {
 		if ctx == nil {
 			return result, errors.New("context is required")
@@ -839,7 +847,7 @@ func runOnce(ctx context.Context, c Config) (result Result, err error) {
 			return result, err
 		}
 		c.Firmware, c.QEMU, c.QEMUData, c.Plugin = artifacts.firmware, artifacts.qemu, artifacts.data, artifacts.plugin
-		bundleFirmwareSHA256, bundlePluginSHA256 = artifacts.firmwareSHA256, artifacts.pluginSHA256
+		bundleFirmwareSHA256, bundlePluginSHA256, bundleQEMUSHA256 = artifacts.firmwareSHA256, artifacts.pluginSHA256, artifacts.qemuSHA256
 	}
 	if ctx == nil || c.Image == "" || c.Firmware == "" || c.QEMU == "" || c.QEMUData == "" || c.Plugin == "" || (c.ExpectSerial == "" && !c.VerifyProvisioning) || len(c.ExpectSerial) > 4096 || c.Serial == nil {
 		return result, errors.New("image, firmware, QEMU, QEMU data, plugin and a serial marker or provisioning verification are required")
@@ -868,6 +876,10 @@ func runOnce(ctx context.Context, c Config) (result Result, err error) {
 	data, err := filepath.Abs(c.QEMUData)
 	if err != nil {
 		return result, err
+	}
+	// The data directory is digested and passed to QEMU by the same path.
+	if data, err = filepath.EvalSymlinks(data); err != nil {
+		return result, fmt.Errorf("QEMU data directory: %w", err)
 	}
 	plugin, err := filepath.Abs(c.Plugin)
 	if err != nil {
@@ -981,10 +993,18 @@ func runOnce(ctx context.Context, c Config) (result Result, err error) {
 	if strings.ContainsAny(dir, ",\n\r") {
 		return result, errors.New("temporary path cannot contain commas or newlines")
 	}
-	plugin, result.PluginSHA256, err = copyPlugin(ctx, plugin, dir, bundlePluginSHA256)
+	executable, err := openQEMU(ctx, qemu, bundleQEMUSHA256)
 	if err != nil {
 		return result, err
 	}
+	defer func() { err = errors.Join(err, executable.Close()) }()
+	result.QEMUSHA256, result.QEMUExecutedFrom = executable.digest, executable.executedFrom()
+	privatePlugin, err := preparePlugin(ctx, plugin, dir, bundlePluginSHA256)
+	if err != nil {
+		return result, err
+	}
+	defer func() { err = errors.Join(err, privatePlugin.Close()) }()
+	plugin, result.PluginSHA256, result.PluginCopy = privatePlugin.path, privatePlugin.digest, privatePlugin.location
 	var sharedRAMPath string
 	if c.smpSharedRAM {
 		sharedRAMPath = filepath.Join(dir, "shared-ram")
@@ -1288,6 +1308,19 @@ func runOnce(ctx context.Context, c Config) (result Result, err error) {
 		// Keep RAM below the firmware's 3 GiB PCI MMIO aperture.
 		machine += ",max-ram-below-4g=3G"
 	}
+	// Digest the data directory as late as possible before QEMU reads it,
+	// and fail the run if it differs once QEMU has exited.
+	result.QEMUDataSHA256, result.QEMUDataEntries, err = digestQEMUData(ctx, data)
+	if err != nil {
+		return result, err
+	}
+	defer func() {
+		check, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		checkErr := verifyQEMUArtifacts(check, executable, data, result.QEMUDataSHA256)
+		result.QEMUUnchanged = checkErr == nil
+		err = errors.Join(err, checkErr)
+	}()
 	args := []string{"-machine", machine, "-smp", cpuTopology, "-m", fmt.Sprint(c.MemoryMiB), "-cpu", "max,hypervisor=on,x2apic=off", "-L", data, "-display", "none", "-serial", "stdio", "-monitor", "none", "-nic", "none", "-no-reboot", "-drive", "file=" + bootstrapPath + ",if=floppy,format=raw", "-device", fmt.Sprintf("loader,file=%s,addr=%#x,force-raw=on", firmwarePath, layout.ImageBase), "-device", fmt.Sprintf("loader,file=%s,addr=%#x,force-raw=on", configPath, layout.ImageBase+layout.ImageSize+9*4096), "-device", "isa-debug-exit,iobase=0xf4,iosize=0x04", "-plugin", pluginOptions, "-d", "plugin"}
 	if c.q35PCIeProbe {
 		// The serial-only Azure machine does not need QEMU's automatic VGA
@@ -1396,6 +1429,7 @@ func runOnce(ctx context.Context, c Config) (result Result, err error) {
 		}()
 	}
 	cmd := exec.CommandContext(runCtx, qemu, args...)
+	attachQEMUFiles(cmd, executable, privatePlugin)
 	cmd.Dir = dir
 	cmd.Env = os.Environ()
 	// The diagnostic plugin swaps page contents instead of installing mappings.

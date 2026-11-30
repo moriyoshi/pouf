@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 package nvme
 
 // Identify fields follow the NVMe 1.4b specification, section 5.15:

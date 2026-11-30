@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 // Package artifacts renders the tails of a pouf run's key log files, so that
 // a failed guest test shows why without opening the run directory. It depends
 // on nothing else in the repository, so both the integration tests of

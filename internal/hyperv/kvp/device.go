@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 // Package kvp implements the Hyper-V key-value integration service.
 package kvp
 

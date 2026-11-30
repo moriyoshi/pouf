@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 package synic
 
 // VP assist page semantics: https://learn.microsoft.com/en-us/virtualization/hyper-v-on-windows/tlfs/vp-properties
